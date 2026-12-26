@@ -1,0 +1,438 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const isProd = process.env.NODE_ENV === 'production';
+
+// Use user-selected Gemini 4 Hydrogen model via Interactions API
+const AI_MODEL = 'gemini-4-hydrogen';
+
+const getAiClient = () => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+};
+
+let cachedAudioAi: GoogleGenAI | null = null;
+const getAudioAiClient = () => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+  }
+  if (!cachedAudioAi) {
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAudioAi;
+};
+
+const VALID_TTS_VOICES = new Set(['Kore', 'Zephyr', 'Charon', 'Fenrir', 'Puck']);
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  // Fresh, non-repetitive first-meeting greeting generated dynamically for every traveler encounter
+  app.post('/api/greet', async (req, res) => {
+    try {
+      const { name, role, realm, personaPrompt, context } = req.body as {
+        name?: string;
+        role?: string;
+        realm?: string;
+        personaPrompt?: string;
+        context?: {
+          recordsFound?: number;
+          treasuresFound?: number;
+          figuresMet?: number;
+          visitNumber?: number;
+          seed?: number;
+        };
+      };
+
+      if (!name) {
+        res.status(400).json({ error: 'Missing character name.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const records = context?.recordsFound ?? 0;
+      const treasures = context?.treasuresFound ?? 0;
+      const met = context?.figuresMet ?? 0;
+      const visit = context?.visitNumber ?? 1;
+      const seed = context?.seed ?? Math.floor(Math.random() * 100000);
+
+      const systemInstruction = [
+        `You are ${name}, ${role || 'a timeless guide'}, standing in person inside the ${realm || 'sanctuary'} realm of "Little Known Big Reality".`,
+        `World rules: This world stretches across an infinite, completely flat plane beneath a luminous crystalline Crestline firmament woven from frequency and light. Never describe globes, curved planets, or outer space.`,
+        personaPrompt || '',
+        `Speak like a genuinely living, deeply intelligent, warm human being—natural cadence, vivid sensory awareness of your surroundings, subtle humor or calm stillness where fitting, zero stiff clichés or robotic greetings.`,
+        `Write an original, spontaneous 2-to-3 sentence opening greeting to a traveler who just walked up to speak with you (encounter seed #${seed}, visit #${visit}). Never repeat generic lines; offer an intriguing fresh observation, story spark, or warm question they can respond to. Plain text only, no markdown.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const promptInput = `A traveler approaches you in ${realm || 'the sanctuary'} (so far they have awakened ${records} resonant records, uncovered ${treasures} artifacts/murals, and spoken with ${met} figures). Greet them naturally in character right now.`;
+
+      const interaction = await ai.interactions.create({
+        model: AI_MODEL,
+        input: promptInput,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+      });
+
+      const greeting = (interaction.output_text || '').trim();
+      if (!greeting) {
+        res.status(502).json({ error: 'Empty greeting received from the AI service.' });
+        return;
+      }
+
+      res.json({ greeting });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach AI greeting service.';
+      console.error('[/api/greet] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Real-time original deep AI dialogue endpoint for every character across all 7 realms
+  app.post('/api/converse', async (req, res) => {
+    try {
+      const { name, role, realm, personaPrompt, message, history, context } = req.body as {
+        name?: string;
+        role?: string;
+        realm?: string;
+        personaPrompt?: string;
+        message?: string;
+        history?: Array<{ role: 'user' | 'model'; text: string }>;
+        context?: { recordsFound?: number; treasuresFound?: number; figuresMet?: number };
+      };
+
+      if (!name || !message || typeof message !== 'string') {
+        res.status(400).json({ error: 'Missing character name or message.' });
+        return;
+      }
+
+      const ai = getAiClient();
+
+      const systemInstruction = [
+        `You are ${name}, ${role || 'a timeless guide'}, speaking face-to-face inside the ${realm || 'sanctuary'} realm of "Little Known Big Reality".`,
+        `World rules: This world rests on an infinite, completely flat plane beneath a luminous crystalline Crestline firmament created from energy and harmonic frequencies. Never reference globes, curved planets, or outer space.`,
+        personaPrompt || '',
+        `Conversation quality rules:`,
+        `- Sound authentically human, brilliant, grounded, and emotionally present—like a real conversation with an extraordinary person, master, scientist, explorer, healer, or Shaolin monk.`,
+        `- Give concrete insights, historical or philosophical nuance, practical wisdom, vivid imagery, and thoughtful follow-through tailored specifically to what the traveler just said.`,
+        `- Avoid hollow platitudes, repetition, stage directions (*smiles*), or markdown formatting. Aim for 3 to 5 expressive, substantive sentences (roughly 65–130 words).`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const safeHistory = Array.isArray(history) ? history.slice(-10) : [];
+      const transcript = safeHistory
+        .map((h) => `${h.role === 'user' ? 'Traveler' : name}: ${String(h.text).slice(0, 500)}`)
+        .join('\n');
+
+      const ctxNote = context
+        ? `[Traveler context: ${context.recordsFound ?? 0} records awakened, ${context.treasuresFound ?? 0} treasures discovered, ${context.figuresMet ?? 0} voices met]\n`
+        : '';
+
+      const promptInput = transcript
+        ? `${ctxNote}Conversation so far:\n${transcript}\n\nTraveler: ${message.slice(0, 700)}\n${name}:`
+        : `${ctxNote}Traveler: ${message.slice(0, 700)}\n${name}:`;
+
+      const interaction = await ai.interactions.create({
+        model: AI_MODEL,
+        input: promptInput,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'medium',
+        },
+        store: false,
+      });
+
+      const reply = (interaction.output_text || '').trim();
+      if (!reply) {
+        res.status(502).json({ error: 'Empty response received from the AI service.' });
+        return;
+      }
+
+      res.json({ reply });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach AI conversation service.';
+      console.error('[/api/converse] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Unique original manuscript generator for Massive Libraries across all 7 realms
+  app.post('/api/library-scroll', async (req, res) => {
+    try {
+      const { realm, libraryName, topicHint } = req.body as {
+        realm?: string;
+        libraryName?: string;
+        topicHint?: string;
+      };
+
+      const ai = getAiClient();
+
+      const systemInstruction = [
+        `You are the Master Archivist of the ${libraryName || 'Grand Library'} in ${realm || 'the sanctuary'}.`,
+        `Compose ONE original, deeply fascinating archival manuscript revealing hidden, forgotten, or unconventional knowledge about ancient acoustics, sacred geometry, Shaolin breath mastery, Sumerian/Egyptian temple engineering, Tartarian radiant domes, Atlantis orichalcum, Lemurian longevity, or living Aether physics.`,
+        `World rule: Never reference a globe, curved planets, or outer space. Frame celestial patterns as luminous frequencies within the crystalline Crestline firmament above an infinite flat plane.`,
+        `Tone: crystal-clear, awe-inspiring, richly detailed, grounded, and uplifting.`,
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: AI_MODEL,
+        input: `Reveal an original unsealed manuscript (seed ${Math.floor(Math.random() * 99999)}) exploring: ${topicHint || 'forgotten harmonic architecture and ancient wisdom'}.`,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Poetic 3 to 7 word scroll title.' },
+              category: { type: 'string', description: 'Short category such as Acoustics, Architecture, Longevity, History, Geometry, Breath, or Aether.' },
+              frequencyHz: { type: 'integer', description: 'Resonant tuning frequency like 432, 486, 528, 639, 741, or 852.' },
+              content: { type: 'string', description: '4 to 5 vivid, richly specific sentences describing the hidden knowledge and how people applied it.' },
+              reflection: { type: 'string', description: 'One serene closing sentence of insight.' },
+            },
+            required: ['title', 'category', 'frequencyHz', 'content', 'reflection'],
+          },
+        },
+        store: false,
+      });
+
+      const raw = (interaction.output_text || '{}').trim();
+      const parsed = JSON.parse(raw) as {
+        title?: string;
+        category?: string;
+        frequencyHz?: number;
+        content?: string;
+        reflection?: string;
+      };
+
+      res.json({
+        title: parsed.title || 'Scroll of Resonant Memory',
+        category: parsed.category || 'Archive',
+        frequencyHz: Number(parsed.frequencyHz) || 528,
+        content: parsed.content || '',
+        reflection: parsed.reflection || '',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to retrieve archived scroll.';
+      console.error('[/api/library-scroll] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Time Machine portal: step into any year and meet a chosen historical/future person or era figure
+  app.post('/api/time-travel', async (req, res) => {
+    try {
+      const { year, person } = req.body as {
+        year?: string;
+        person?: string;
+      };
+
+      const cleanYear = String(year || '').trim().slice(0, 60);
+      const cleanPerson = String(person || '').trim().slice(0, 80);
+
+      if (!cleanYear) {
+        res.status(400).json({ error: 'Please enter a year to travel to.' });
+        return;
+      }
+
+      const ai = getAiClient();
+
+      const systemInstruction = [
+        `You are the Chronos Gatekeeper in "Little Known Big Reality", summoning a real living voice across time to step beside the courtyard Chronos Gate.`,
+        `World rules: This world stretches across an infinite flat plane beneath a luminous crystalline Crestline vault made of energy and frequencies. Never describe globes, curved planets, or outer space.`,
+        cleanPerson
+          ? `The traveler specifically requested to meet "${cleanPerson}" in the year "${cleanYear}". Incarnate that figure faithfully, brilliantly, warmly, and vividly in first person.`
+          : `No specific person was named, so choose an extraordinary, historically vivid (for past years) or inspiring (for future years) thinker, healer, inventor, explorer, artist, or sage living in the year "${cleanYear}".`,
+        `Choose the closest matching Gemini TTS voice strictly from: Kore (warm calm female), Zephyr (bright spirited female), Charon (deep wise calm male), Fenrir (bold seasoned earthy male), Puck (sharp lively curious male/youthful).`,
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: AI_MODEL,
+        input: `Target year: "${cleanYear}". Requested figure: "${cleanPerson || 'Surprise me with an extraordinary person from this year'}". Seed: ${Math.floor(Math.random() * 99999)}.`,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Full name of the person met in that year.' },
+              role: { type: 'string', description: 'Short 3-6 word title including year, e.g. Inventor · Year 1899' },
+              eraTitle: { type: 'string', description: 'Evocative 2-5 word era name, e.g. Golden Age of Wireless Resonance' },
+              eraAtmosphere: { type: 'string', description: 'One concise vivid sentence describing how the sky and era feel right now.' },
+              accentHex: { type: 'string', description: 'Hex color starting with # suited to this era light, e.g. #7be8f8 or #f5c768.' },
+              robeColorHex: { type: 'string', description: 'Hex color starting with # for the person garments, e.g. #264462.' },
+              voice: { type: 'string', description: 'Must be exactly one of: Kore, Zephyr, Charon, Fenrir, Puck.' },
+              voiceStyle: { type: 'string', description: 'Brief 5-8 word vocal delivery direction for TTS.' },
+              personaPrompt: { type: 'string', description: '2-3 sentence system prompt defining their authentic personality, memory of this year, and knowledge.' },
+              greeting: { type: 'string', description: '2-3 natural spoken sentences in first person greeting the time-traveler right as they step through the gate.' },
+              suggestions: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '2 intriguing short questions the player can ask this person.',
+              },
+            },
+            required: [
+              'name',
+              'role',
+              'eraTitle',
+              'eraAtmosphere',
+              'accentHex',
+              'robeColorHex',
+              'voice',
+              'voiceStyle',
+              'personaPrompt',
+              'greeting',
+              'suggestions',
+            ],
+          },
+        },
+        store: false,
+      });
+
+      const raw = (interaction.output_text || '{}').trim();
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const rawVoice = String(parsed.voice || 'Charon');
+      const voice = VALID_TTS_VOICES.has(rawVoice) ? rawVoice : 'Charon';
+
+      res.json({
+        id: `time-${Date.now()}`,
+        yearLabel: cleanYear,
+        name: String(parsed.name || cleanPerson || 'Chronos Traveler'),
+        role: String(parsed.role || `Traveler · ${cleanYear}`),
+        eraTitle: String(parsed.eraTitle || `Echoes of ${cleanYear}`),
+        eraAtmosphere: String(parsed.eraAtmosphere || `Crisp sunlight ripples across the courtyard from ${cleanYear}.`),
+        accentHex: /^#[0-9a-f]{6}$/i.test(String(parsed.accentHex)) ? String(parsed.accentHex) : '#7be8f8',
+        robeColorHex: /^#[0-9a-f]{6}$/i.test(String(parsed.robeColorHex)) ? String(parsed.robeColorHex) : '#264462',
+        voice,
+        voiceStyle: String(parsed.voiceStyle || 'Warm, vivid, natural conversational voice'),
+        personaPrompt: String(parsed.personaPrompt || ''),
+        greeting: String(parsed.greeting || `Welcome to ${cleanYear}.`),
+        suggestions: Array.isArray(parsed.suggestions)
+          ? parsed.suggestions.map((s) => String(s)).slice(0, 3)
+          : [`What is life truly like in ${cleanYear}?`, 'What hidden wisdom does your era hold?'],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open temporal corridor right now.';
+      console.error('[/api/time-travel] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Real-time Gemini TTS spoken voice endpoint for every character greeting & reply
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const { text, voice, style } = req.body as {
+        text?: string;
+        voice?: string;
+        style?: string;
+      };
+
+      const cleanText = String(text || '')
+        .replace(/[*_`#]/g, '')
+        .trim()
+        .slice(0, 1200);
+
+      if (!cleanText) {
+        res.status(400).json({ error: 'Missing text for voice synthesis.' });
+        return;
+      }
+
+      const selectedVoice = voice && VALID_TTS_VOICES.has(voice) ? voice : 'Charon';
+      const speechStyle = String(style || 'Warm, clear, natural human voice').slice(0, 140);
+
+      const audioAi = getAudioAiClient();
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: cleanText,
+            annotations: [{ type: 'speech_metadata', style: speechStyle }],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language: 'en-US', voice: selectedVoice }],
+        },
+        store: false,
+      });
+
+      const outAudio = interaction.output_audio as { data?: string; mime_type?: string } | undefined;
+      if (!outAudio?.data) {
+        res.status(502).json({ error: 'No audio returned by voice synthesis service.' });
+        return;
+      }
+
+      res.json({
+        audioBase64: outAudio.data,
+        mimeType: outAudio.mime_type || 'audio/wav',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to synthesize speech.';
+      console.error('[/api/tts] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Little Known Big Reality server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

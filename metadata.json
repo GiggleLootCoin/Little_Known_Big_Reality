@@ -1,0 +1,6 @@
+{
+  "name": "Little Known Big Reality",
+  "description": "A peaceful 3D dual-layer exploration experience revealing a luminous crystalline sanctuary beneath a sunlit limestone courtyard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
