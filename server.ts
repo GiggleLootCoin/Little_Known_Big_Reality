@@ -64,7 +64,7 @@ async function startServer() {
       status: 'ok',
       app: 'Little Known Big Reality',
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
-      voiceMode: 'device-fallback',
+      voiceMode: process.env.GEMINI_API_KEY ? 'gemini-3.8-flash-tts' : 'device-fallback',
     });
   });
 
@@ -498,14 +498,61 @@ async function startServer() {
     }
   });
 
-  // Cloud TTS is deliberately disabled until a supported, budget-approved
-  // Google Cloud TTS configuration is supplied. The client falls back to the
-  // device's built-in speech engine, avoiding accidental paid API usage.
-  app.post('/api/tts', (_req, res) => {
-    res.status(503).json({
-      error: 'Cloud speech is not configured. Using the device speech engine instead.',
-      fallback: 'device',
-    });
+  // Natural neural narration through Gemini 3.8 Flash TTS.
+  // This route runs only on the private server; the API key is never sent to the browser.
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const { text, voice, style } = req.body as {
+        text?: string;
+        voice?: string;
+        style?: string;
+      };
+      const transcript = String(text || '').trim();
+      if (!transcript) {
+        res.status(400).json({ error: 'No text was supplied for narration.' });
+        return;
+      }
+      if (Buffer.byteLength(transcript, 'utf8') > 8000) {
+        res.status(413).json({ error: 'Narration is too long for one voice request. Split it into shorter passages.' });
+        return;
+      }
+
+      const selectedVoice = VALID_TTS_VOICES.has(String(voice)) ? String(voice) : 'Charon';
+      const delivery = String(style || 'Natural, warm, expressive conversational narration').slice(0, 240);
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.8-flash-tts',
+        contents: [{
+          role: 'user',
+          parts: [{ text: transcript, speechMetadata: { style: delivery } }],
+        }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { voice: selectedVoice } },
+        },
+      } as any);
+
+      const parts = response.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((part: any) => part.inlineData?.data || part.inline_data?.data);
+      const audioData = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data;
+      if (!audioData) {
+        throw new Error('The natural voice service returned no audio data.');
+      }
+      const audioBase64 = typeof audioData === 'string'
+        ? audioData
+        : Buffer.from(audioData).toString('base64');
+      res.json({
+        audioBase64,
+        mimeType: audioPart.inlineData?.mimeType || audioPart.inline_data?.mime_type || 'audio/wav',
+        voice: selectedVoice,
+        provider: 'Gemini 3.8 Flash TTS',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate natural narration.';
+      console.error('[/api/tts] Error:', msg);
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 502;
+      res.status(status).json({ error: msg, fallback: 'device' });
+    }
   });
 
   if (!isProd) {
