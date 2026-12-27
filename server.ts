@@ -30,7 +30,33 @@ const VALID_TTS_VOICES = new Set(['Kore', 'Zephyr', 'Charon', 'Fenrir', 'Puck'])
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+
+  // Limit public AI calls so an exposed API key cannot be abused without bounds.
+  const requestWindows = new Map<string, { count: number; resetAt: number }>();
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') return next();
+    const now = Date.now();
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    let window = requestWindows.get(clientIp);
+    if (!window || now >= window.resetAt) {
+      window = { count: 0, resetAt: now + 60_000 };
+      requestWindows.set(clientIp, window);
+    }
+    if (window.count >= 20) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((window.resetAt - now) / 1000))));
+      res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+      return;
+    }
+    window.count += 1;
+    if (requestWindows.size > 5000) {
+      for (const [ip, entry] of requestWindows) {
+        if (now >= entry.resetAt) requestWindows.delete(ip);
+      }
+    }
+    next();
+  });
 
   // Lightweight health check for free hosting providers and uptime diagnostics.
   app.get('/api/health', (_req, res) => {
