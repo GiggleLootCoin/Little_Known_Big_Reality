@@ -154,6 +154,7 @@ export default function App() {
     pointerLocked: false,
     veilFlash: 0,
     finaleActive: false,
+    cameraMode: 'first-person',
   });
 
   const snapRef = useRef(snap);
@@ -814,6 +815,30 @@ export default function App() {
               >
                 <Compass className="w-3.5 h-3.5" />
                 <span>Realms</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextMode =
+                    snap.cameraMode === 'first-person'
+                      ? 'cinematic'
+                      : snap.cameraMode === 'cinematic'
+                        ? 'overview'
+                        : 'first-person';
+                  engineRef.current?.setCameraMode(nextMode);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap ${surfaceControlBg}`}
+                title="Switch Camera View (First Person / Cinematic TPV / Overview)"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#f4d48c]" />
+                <span className="hidden sm:inline">
+                  {snap.cameraMode === 'first-person'
+                    ? '1st Person'
+                    : snap.cameraMode === 'cinematic'
+                      ? 'Cinematic TPV'
+                      : 'Overview'}
+                </span>
               </button>
 
               <button

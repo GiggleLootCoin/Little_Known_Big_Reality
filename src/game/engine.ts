@@ -65,6 +65,7 @@ export interface EngineSnapshot {
   pointerLocked: boolean;
   veilFlash: number;
   finaleActive: boolean;
+  cameraMode: 'first-person' | 'cinematic' | 'overview';
 }
 
 const _fwd = new THREE.Vector3();
@@ -255,6 +256,7 @@ export class SanctuaryEngine {
   private realm: RealmLayer = 'surface';
   private realmBlend = 0;
   private targetBlend = 0;
+  private cameraMode: 'first-person' | 'cinematic' | 'overview' = 'first-person';
 
   private playerPos = new THREE.Vector3(0, SURFACE_Y + 1.72, 11.4);
   private playerVel = new THREE.Vector3();
@@ -390,12 +392,12 @@ export class SanctuaryEngine {
       this.hemiLight = new THREE.HemisphereLight(0x99cef5, 0x6b583e, 0.62);
       this.scene.add(this.hemiLight);
 
-      // Ultra-sharp 2048x2048 directional sun shadows for high-definition contrast
+      // Ultra-sharp 4096x4096 directional sun shadows for maximum HD realism
       this.sunLight = new THREE.DirectionalLight(0xfff0cc, 2.85);
       this.sunLight.position.set(22, 26, 18);
       this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.width = 2048;
-      this.sunLight.shadow.mapSize.height = 2048;
+      this.sunLight.shadow.mapSize.width = 4096;
+      this.sunLight.shadow.mapSize.height = 4096;
       this.sunLight.shadow.camera.near = 2;
       this.sunLight.shadow.camera.far = 78;
       this.sunLight.shadow.camera.left = -26;
@@ -890,10 +892,14 @@ export class SanctuaryEngine {
     this.emitState(true);
   }
 
-  public setAudioVolumes(music: number, sfx: number): void {
-    this.audio.init();
-    this.audio.setVolumes(music, sfx);
-    this.emitState(false);
+  public setAudioVolumes(musicVol: number, sfxVol: number): void {
+    this.audio.setVolumes(musicVol, sfxVol);
+    this.emitState(true);
+  }
+
+  public setCameraMode(mode: 'first-person' | 'cinematic' | 'overview'): void {
+    this.cameraMode = mode;
+    this.emitState(true);
   }
 
   public setVoiceDucking(ducking: boolean): void {
@@ -1467,9 +1473,25 @@ export class SanctuaryEngine {
       }
     }
 
-    this.camera.position.copy(this.playerPos);
-    this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    if (this.cameraMode === 'first-person' || this.sittingAtFire) {
+      this.camera.position.copy(this.playerPos);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+    } else if (this.cameraMode === 'cinematic') {
+      const camDist = 2.8;
+      const camHeight = 1.25;
+      const cx = this.playerPos.x + Math.sin(this.yaw) * camDist;
+      const cz = this.playerPos.z + Math.cos(this.yaw) * camDist;
+      const cy = this.playerPos.y + camHeight;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y + 0.85, this.playerPos.z);
+    } else {
+      const cx = this.playerPos.x;
+      const cy = this.playerPos.y + 8.2;
+      const cz = this.playerPos.z + 9.0;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    }
 
     // Proximity Detection for Characters, Tech, Artifacts, Lecterns, and Records
     let closestChar: CharacterVisual | null = null;
@@ -2002,6 +2024,7 @@ export class SanctuaryEngine {
       pointerLocked: this.pointerLocked,
       veilFlash: this.veilFlash,
       finaleActive: this.finaleActive,
+      cameraMode: this.cameraMode,
     });
   }
 

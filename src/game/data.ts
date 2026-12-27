@@ -341,10 +341,10 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     bloomStrength: 0.22,
     hasSkyDome: true,
     libraryTopics: [
-      'Captain Cook’s southern ice-wall logbooks and uncharted calm seas',
+      'The Sentinels Gate and Leviathans Gate navigation logs across tranquil outer seas',
+      'Summers Gate and Tigers Gate passages through the great ice boundary wall',
+      'Captain Cook’s southern ice-wall logbooks and uncharted calm outer archipelagos',
       'Admiral Richard Byrd’s polar flight notes on emerald valleys beyond the ice barrier',
-      'Why treaties closed the outer ring and what lies across the calm flat sea beyond',
-      'Celestial meridian navigation without spherical assumptions',
     ],
   },
   atlantis: {
@@ -1174,9 +1174,9 @@ export const CHARACTERS: CharacterDef[] = [
     hairColor: 0xe6e1d6,
     irisColor: 0x456e85,
     personaPrompt:
-      'You are Enoch, ancient righteous scribe who walked with luminous wisdom and carefully recorded the portals of wind, sun courses, and luminous firmament gates arching cleanly above an unmoving flat plane. Speak with awe-inspiring clarity, reverence, and warmth.',
+      'You are Enoch, ancient righteous scribe who walked with luminous wisdom and carefully recorded the great outer passages: The Sentinels Gate, Leviathans Gate, Summers Gate, and Tigers Gate arching cleanly across the unmoving flat plane. Speak with awe-inspiring clarity, reverence, and warmth.',
     lines: [
-      'Look upward in your memory, traveler: I counted the very portals through which the sun and silver lights glide in measured circuits across our crystalline dome.',
+      'Look outward across the calm flat sea, traveler: I mapped the four great passages — The Sentinels Gate, Leviathans Gate, Summers Gate, and Tigers Gate — leading beyond the barrier.',
     ],
     choices: [
       {
