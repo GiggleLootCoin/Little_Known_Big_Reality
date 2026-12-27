@@ -196,6 +196,9 @@ export default function App() {
       }
       ttsAudioRef.current = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setSpeaking(false);
     engineRef.current?.setVoiceDucking(false);
   }, []);
@@ -210,15 +213,43 @@ export default function App() {
       stopSpeaking();
       const reqId = ttsReqIdRef.current;
 
+      const speakOnDevice = () => {
+        if (ttsReqIdRef.current !== reqId || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+        if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
+        const utterance = new SpeechSynthesisUtterance(clean);
+        utterance.lang = 'en-US';
+        utterance.rate = 0.96;
+        const availableVoices = window.speechSynthesis.getVoices();
+        utterance.voice = availableVoices.find((candidate) => /^en(-|_)/i.test(candidate.lang)) || null;
+        setSpeaking(true);
+        engineRef.current?.setVoiceDucking(true);
+        const finish = () => {
+          if (ttsReqIdRef.current === reqId) {
+            setSpeaking(false);
+            engineRef.current?.setVoiceDucking(false);
+          }
+        };
+        utterance.onend = finish;
+        utterance.onerror = finish;
+        window.speechSynthesis.speak(utterance);
+      };
+
       try {
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: clean, voice, style }),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          speakOnDevice();
+          return;
+        }
         const data = await res.json();
-        if (ttsReqIdRef.current !== reqId || !data?.audioBase64) return;
+        if (ttsReqIdRef.current !== reqId) return;
+        if (!data?.audioBase64) {
+          speakOnDevice();
+          return;
+        }
         if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
 
         const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
@@ -227,22 +258,25 @@ export default function App() {
         engineRef.current?.setVoiceDucking(true);
 
         const cleanup = () => {
-          if (ttsAudioRef.current === audio) {
-            ttsAudioRef.current = null;
-          }
+          if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
           if (ttsReqIdRef.current === reqId) {
             setSpeaking(false);
             engineRef.current?.setVoiceDucking(false);
           }
         };
         audio.onended = cleanup;
-        audio.onerror = cleanup;
-        await audio.play().catch(cleanup);
-      } catch {
-        if (ttsReqIdRef.current === reqId) {
-          setSpeaking(false);
-          engineRef.current?.setVoiceDucking(false);
+        audio.onerror = () => {
+          cleanup();
+          speakOnDevice();
+        };
+        try {
+          await audio.play();
+        } catch {
+          cleanup();
+          speakOnDevice();
         }
+      } catch {
+        speakOnDevice();
       }
     },
     [stopSpeaking]
@@ -661,40 +695,45 @@ export default function App() {
       const decoder = new TextDecoder();
       let accumulated = '';
       let citations: ChatCitation[] = [];
+      let pendingLine = '';
+
+      const processStreamLine = (line: string) => {
+        if (!line.startsWith('data:')) return;
+        let data: any;
+        try {
+          data = JSON.parse(line.slice(5).trim());
+        } catch {
+          return;
+        }
+        if (data.type === 'delta' && data.text) {
+          accumulated += data.text;
+          setChatByChar((prev) => {
+            const curr = prev[targetId] || [];
+            if (curr.length === 0) return prev;
+            const updated = [...curr];
+            updated[updated.length - 1] = {
+              ...updated[updated.length - 1],
+              text: accumulated,
+            };
+            return { ...prev, [targetId]: updated };
+          });
+        } else if (data.type === 'done') {
+          if (data.citations) citations = data.citations;
+          if (data.reply) accumulated = data.reply;
+        } else if (data.type === 'error') {
+          throw new Error(data.error || 'Conversation error');
+        }
+      };
 
       while (true) {
         const { value, done } = await reader.read();
+        pendingLine += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const lines = pendingLine.split(/\r?\n/);
+        pendingLine = lines.pop() || '';
+        for (const line of lines) processStreamLine(line);
         if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.type === 'delta' && data.text) {
-                accumulated += data.text;
-                setChatByChar((prev) => {
-                  const curr = prev[targetId] || [];
-                  if (curr.length === 0) return prev;
-                  const updated = [...curr];
-                  updated[updated.length - 1] = {
-                    ...updated[updated.length - 1],
-                    text: accumulated,
-                  };
-                  return { ...prev, [targetId]: updated };
-                });
-              } else if (data.type === 'done') {
-                if (data.citations) citations = data.citations;
-                if (data.reply) accumulated = data.reply;
-              } else if (data.type === 'error') {
-                throw new Error(data.error || 'Conversation error');
-              }
-            } catch {
-              // Ignore partial JSON chunks
-            }
-          }
-        }
       }
+      if (pendingLine.trim()) processStreamLine(pendingLine.trim());
 
       // Finalize message with citations
       setChatByChar((prev) => {
@@ -1098,7 +1137,7 @@ export default function App() {
               <div className="pt-2 border-t border-white/15">
                 <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Four Mysterious Gates. Countless Questions.</div>
                 <p>
-                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">Tigers Gate</strong> form part of the wider mystery surrounding the world. Their stories, passages and the lands associated with them invite further exploration.
+                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate (name unconfirmed)</strong> form part of the wider mystery surrounding the world. Their stories, passages and the lands associated with them invite further exploration.
                 </p>
               </div>
 
