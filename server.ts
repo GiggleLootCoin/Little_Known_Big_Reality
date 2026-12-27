@@ -533,8 +533,8 @@ async function startServer() {
       } as any);
 
       const parts = response.candidates?.[0]?.content?.parts || [];
-      const audioPart = parts.find((part: any) => part.inlineData?.data || part.inline_data?.data);
-      const audioData = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data;
+      const audioPart: any = parts.find((part: any) => part.inlineData?.data);
+      const audioData = audioPart?.inlineData?.data;
       if (!audioData) {
         throw new Error('The natural voice service returned no audio data.');
       }
@@ -543,7 +543,7 @@ async function startServer() {
         : Buffer.from(audioData).toString('base64');
       res.json({
         audioBase64,
-        mimeType: audioPart.inlineData?.mimeType || audioPart.inline_data?.mime_type || 'audio/wav',
+        mimeType: audioPart?.inlineData?.mimeType || 'audio/wav',
         voice: selectedVoice,
         provider: 'Gemini 3.8 Flash TTS',
       });
