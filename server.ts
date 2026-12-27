@@ -26,22 +26,6 @@ const getAiClient = () => {
   });
 };
 
-let cachedAudioAi: GoogleGenAI | null = null;
-const getAudioAiClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
-  }
-  if (!cachedAudioAi) {
-    cachedAudioAi = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-  }
-  return cachedAudioAi;
-};
-
 const VALID_TTS_VOICES = new Set(['Kore', 'Zephyr', 'Charon', 'Fenrir', 'Puck']);
 
 async function startServer() {
@@ -478,61 +462,14 @@ async function startServer() {
     }
   });
 
-  // Real-time Gemini TTS spoken voice endpoint for every character greeting & reply
-  app.post('/api/tts', async (req, res) => {
-    try {
-      const { text, voice, style } = req.body as {
-        text?: string;
-        voice?: string;
-        style?: string;
-      };
-
-      const cleanText = String(text || '')
-        .replace(/[*_`#]/g, '')
-        .trim()
-        .slice(0, 1200);
-
-      if (!cleanText) {
-        res.status(400).json({ error: 'Missing text for voice synthesis.' });
-        return;
-      }
-
-      const selectedVoice = voice && VALID_TTS_VOICES.has(voice) ? voice : 'Charon';
-      const speechStyle = String(style || 'Warm, clear, natural human voice').slice(0, 140);
-
-      const audioAi = getAudioAiClient();
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: cleanText,
-            annotations: [{ type: 'speech_metadata', style: speechStyle }],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ language: 'en-US', voice: selectedVoice }],
-        },
-        store: false,
-      });
-
-      const outAudio = interaction.output_audio as { data?: string; mime_type?: string } | undefined;
-      if (!outAudio?.data) {
-        res.status(502).json({ error: 'No audio returned by voice synthesis service.' });
-        return;
-      }
-
-      res.json({
-        audioBase64: outAudio.data,
-        mimeType: outAudio.mime_type || 'audio/wav',
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to synthesize speech.';
-      console.error('[/api/tts] Error:', msg);
-      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
-      res.status(status).json({ error: msg });
-    }
+  // Cloud TTS is deliberately disabled until a supported, budget-approved
+  // Google Cloud TTS configuration is supplied. The client falls back to the
+  // device's built-in speech engine, avoiding accidental paid API usage.
+  app.post('/api/tts', (_req, res) => {
+    res.status(503).json({
+      error: 'Cloud speech is not configured. Using the device speech engine instead.',
+      fallback: 'device',
+    });
   });
 
   if (!isProd) {
