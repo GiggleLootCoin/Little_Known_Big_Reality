@@ -95,6 +95,7 @@ export default function App() {
   const [timeModalOpen, setTimeModalOpen] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [mockupOpen, setMockupOpen] = useState(false);
+  const [prologueOpen, setPrologueOpen] = useState(false);
   const [finaleDismissed, setFinaleDismissed] = useState(false);
 
   // Voice synthesis controls
@@ -716,6 +717,173 @@ export default function App() {
               <Eye className="w-4 h-4 text-[#f4d48c]" />
               <span>Concept Mockup</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPrologueOpen(true);
+                void speakResponse(
+                  "What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.",
+                  'Fenrir',
+                  'deep wise cinematic narration',
+                  true
+                );
+              }}
+              className="inline-flex items-center gap-2 px-6 py-4 rounded-full border border-[#f4d48c]/75 bg-[#10151e]/85 text-[#f4d48c] font-body text-xs font-bold tracking-[0.14em] uppercase shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-all duration-150 hover:bg-[#f4d48c]/20 cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4 text-[#f4d48c]" />
+              <span>Prologue & Wisdom</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PROLOGUE & WISDOM MODAL */}
+      {prologueOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 sm:p-8"
+          onClick={() => {
+            stopSpeaking();
+            setPrologueOpen(false);
+          }}
+        >
+          <div
+            className="relative max-w-2xl w-full max-h-[82vh] overflow-y-auto rounded-3xl border border-[#f4d48c]/65 bg-[#0e131c] p-6 sm:p-8 text-[#e2e8f0] shadow-2xl animate-gentle-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-4 mb-5 border-b border-white/20">
+              <div>
+                <div className="text-[11px] font-bold tracking-[0.15em] uppercase text-[#f4d48c] mb-1">
+                  Explore The Hidden · Question The Known
+                </div>
+                <div className="font-display text-xl sm:text-2xl font-bold text-white tracking-wide">
+                  Little Known Big Reality
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (speaking) {
+                      stopSpeaking();
+                    } else {
+                      void speakResponse(
+                        "What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.",
+                        'Fenrir',
+                        'deep wise cinematic narration',
+                        true
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#f4d48c]/50 bg-[#f4d48c]/15 text-[#f4d48c] text-xs font-bold hover:bg-[#f4d48c]/30 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{speaking ? 'Stop Voice' : 'Listen'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeaking();
+                    setPrologueOpen(false);
+                  }}
+                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/12 cursor-pointer"
+                  aria-label="Close prologue"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4 text-xs sm:text-sm leading-relaxed text-[#dbe4ee] font-body">
+              <p className="font-display text-sm sm:text-base font-bold text-[#f7dca0] tracking-wide">
+                Explore the hidden. Question the known. Discover the unexpected.
+              </p>
+              <p>
+                What if the world held more secrets than anyone ever thought to look for?
+              </p>
+              <p>
+                Welcome to <strong className="text-white">Little Known Big Reality</strong> — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.
+              </p>
+              <p>
+                This isn't just a journey through beautiful landscapes. It's an invitation to investigate the mysteries of existence, explore forgotten places, encounter fascinating minds and discover ideas that challenge familiar ways of thinking.
+              </p>
+              <p>
+                Your journey begins in the Surface Sanctuary: a breathtaking limestone courtyard surrounded by an extraordinary landscape. But beneath this seemingly peaceful place lies something remarkable. A hidden sanctuary. A different layer of reality. A world waiting to be discovered.
+              </p>
+              <p>
+                Venture beneath the veil and explore a collection of distinctive realms, including <strong className="text-[#f4d48c]">Atlantis, Tartaria, Lemuria, Shaolin, Antiquity</strong> and the lands beyond the ice.
+              </p>
+              <p>
+                Discover magnificent architecture, forgotten libraries, ancient inscriptions, mysterious artifacts, hidden chambers and extraordinary environments. Search for discoveries scattered throughout the world. Uncover historical records, explore ancient knowledge and investigate the stories connected to each place.
+              </p>
+
+              <div className="pt-2 border-t border-white/15">
+                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Meet the Minds Behind the Mysteries</div>
+                <p>
+                  Encounter fascinating historical figures, thinkers, explorers, inventors, sages and other intriguing characters. Engage in conversations, ask questions, exchange ideas and explore different perspectives through interactive AI-powered dialogue.
+                </p>
+              </div>
+
+              <div className="pt-2 border-t border-white/15">
+                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Enter the Libraries of Forgotten Knowledge</div>
+                <p>
+                  Explore remarkable archives filled with subjects including ancient civilizations, sound, frequencies, geometry, history, cymatics and the mysterious concept of Aether. Discover interactive records, uncover artifacts and collect knowledge as you travel.
+                </p>
+              </div>
+
+              <div className="pt-2 border-t border-white/15">
+                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Experiment. Discover. Experience.</div>
+                <p>
+                  Interact with unusual technological stations, explore harmonic frequencies, investigate sound and resonance, and experiment with remarkable mechanisms scattered throughout the realms.
+                </p>
+              </div>
+
+              <div className="pt-2 border-t border-white/15">
+                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Travel Through Time</div>
+                <p>
+                  Step into the Time Machine and explore different historical periods. Encounter notable figures and investigate how different eras, discoveries and ideas connect.
+                </p>
+              </div>
+
+              <div className="pt-2 border-t border-white/15">
+                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Four Mysterious Gates. Countless Questions.</div>
+                <p>
+                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">Tigers Gate</strong> form part of the wider mystery surrounding the world. Their stories, passages and the lands associated with them invite further exploration.
+                </p>
+              </div>
+
+              <p className="pt-2 text-white/90">
+                Every location has something to reveal. Every artifact has a story. Every conversation can open another line of thought.
+              </p>
+              <p className="text-white/90">
+                There is no need to rush. Look closer. Ask questions. Follow your curiosity. Discover things you might otherwise never have encountered.
+              </p>
+              <p className="text-white/90">
+                This is a world designed for people who love exploring, learning, questioning, imagining and thinking beyond the familiar.
+              </p>
+
+              <div className="pt-3 border-t border-[#f4d48c]/30 text-center">
+                <div className="font-display text-base font-bold text-[#f4d48c] tracking-wide mb-1">
+                  Little Known Big Reality
+                </div>
+                <p className="text-xs italic text-[#cbd5e1]">
+                  The greatest discovery might not be what you find. It might be what you begin to question.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-white/20 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  stopSpeaking();
+                  setPrologueOpen(false);
+                  engineRef.current?.startExperience();
+                }}
+                className="px-6 py-2.5 rounded-full border border-[#f4d48c] bg-[#f4d48c] text-[#11151d] text-xs font-bold uppercase tracking-[0.1em] hover:bg-[#ffe7aa] cursor-pointer"
+              >
+                Step Into Sanctuary
+              </button>
+            </div>
           </div>
         </div>
       )}
