@@ -974,7 +974,7 @@ export default function App() {
             playsInline
             preload="metadata"
             aria-hidden="true"
-            poster={`${import.meta.env.BASE_URL}assets/aistudio/sanctuary_visual_mockup_1798321055043.jpg`}
+            poster={`${import.meta.env.BASE_URL}favicon.ico`}
           >
             <source src={`${import.meta.env.BASE_URL}assets/aistudio/00576f92-fc49-4dcd-bdfc-f51f7ddf585a_a2ff5806.mp4`} type="video/mp4" />
           </video>
