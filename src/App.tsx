@@ -955,48 +955,63 @@ export default function App() {
         aria-label="Interactive 3D sanctuary viewport"
       />
 
-      {/* Branded startup loading screen */}
+      {/* Branded startup loading screen using the real app icon */}
       {!engineReady && (
         <div
-          className="absolute inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden px-6 text-center"
+          className="absolute inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden px-5 text-center"
           role="status"
           aria-live="polite"
           aria-label="Loading Little Known Big Reality"
           style={{
-            background: 'radial-gradient(ellipse at 50% 42%, #263548 0%, #151d29 48%, #090e16 100%)',
+            background: 'radial-gradient(ellipse at 50% 38%, #27364a 0%, #111b2a 48%, #050911 100%)',
           }}
         >
-          <div className="absolute inset-0 pointer-events-none opacity-30" style={{
-            backgroundImage: 'linear-gradient(rgba(244,219,164,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(244,219,164,0.07) 1px, transparent 1px)',
-            backgroundSize: '48px 48px',
-            maskImage: 'radial-gradient(ellipse at center, black 0%, transparent 72%)',
+          <div className="absolute inset-0 pointer-events-none opacity-25" style={{
+            backgroundImage: 'linear-gradient(rgba(244,219,164,0.075) 1px, transparent 1px), linear-gradient(90deg, rgba(244,219,164,0.075) 1px, transparent 1px)',
+            backgroundSize: '54px 54px',
+            maskImage: 'radial-gradient(ellipse at center, black 0%, transparent 76%)',
           }} />
-          <div className="relative flex flex-col items-center animate-veil-in">
-            <div className="relative mb-8 flex h-28 w-28 items-center justify-center rounded-full border border-[#f4dba4]/35 bg-[#0b121d]/55 shadow-[0_0_70px_rgba(126,205,220,0.16)]">
-              <div className="absolute inset-2 rounded-full border border-[#f4dba4]/20" />
-              <svg width="76" height="52" viewBox="0 0 76 52" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <circle cx="29" cy="26" r="19" stroke="#f4dba4" strokeWidth="1.8" />
-                <circle cx="47" cy="26" r="19" stroke="#f4dba4" strokeWidth="1.8" />
-                <circle cx="38" cy="26" r="3" fill="#f7e7be" />
-              </svg>
-              <div className="absolute -inset-1 rounded-full border border-[#8ddbe5]/35 animate-ping" style={{ animationDuration: '2.8s' }} />
+          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d9bd83]/70 to-transparent" />
+          <div className="relative z-10 flex w-full max-w-xl flex-col items-center animate-veil-in">
+            <div className="relative mb-8 flex items-center justify-center">
+              <div className="absolute h-64 w-64 rounded-full border border-[#d9bd83]/15 animate-[logoOrbit_12s_linear_infinite]" />
+              <div className="absolute h-56 w-56 rounded-full border border-[#8ddbe5]/20 animate-[logoOrbit_18s_linear_infinite_reverse]" />
+              <div className="absolute h-48 w-48 rounded-full bg-[#8ddbe5]/10 blur-3xl animate-pulse" />
+              <div className="relative h-44 w-44 overflow-hidden rounded-[2rem] border border-[#e8d3a5]/60 bg-[#080d16] p-2 shadow-[0_0_28px_rgba(141,219,229,0.22),0_0_85px_rgba(212,174,105,0.18)] sm:h-52 sm:w-52">
+                <img
+                  src={`${import.meta.env.BASE_URL}favicon.ico`}
+                  alt="Little Known Big Reality app icon"
+                  className="h-full w-full rounded-[1.5rem] object-contain"
+                  style={{ animation: 'iconFloat 4.8s ease-in-out infinite', filter: 'drop-shadow(0 8px 22px rgba(0,0,0,.55))' }}
+                />
+                <div className="pointer-events-none absolute inset-2 rounded-[1.5rem] border border-white/15" />
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 rounded-t-[1.5rem] bg-gradient-to-b from-white/15 to-transparent" />
+              </div>
             </div>
-            <h1 className="font-display max-w-3xl text-3xl font-bold leading-tight tracking-[0.08em] text-[#fff8e9] sm:text-5xl"
-              style={{ textShadow: '0 3px 22px rgba(0,0,0,0.9)' }}>
-              LITTLE KNOWN<br />BIG REALITY
+            <div className="mb-3 flex items-center gap-3 text-[9px] font-bold uppercase tracking-[0.42em] text-[#d9bd83] sm:text-[10px]">
+              <span className="h-px w-8 bg-[#d9bd83]/60" />
+              The world is waiting
+              <span className="h-px w-8 bg-[#d9bd83]/60" />
+            </div>
+            <h1 className="max-w-3xl font-display text-3xl font-black leading-[1.08] tracking-[0.075em] text-[#fff9ed] sm:text-5xl"
+              style={{ textShadow: '0 3px 24px rgba(0,0,0,.95), 0 0 28px rgba(141,219,229,.16)' }}>
+              LITTLE KNOWN<br /><span className="text-[#e7c98f]">BIG REALITY</span>
             </h1>
-            <p className="mt-4 font-body text-[10px] font-semibold uppercase tracking-[0.34em] text-[#b9d5dc] sm:text-xs">
-              A world waiting to be discovered
+            <p className="mt-4 max-w-sm font-body text-[10px] font-medium uppercase leading-relaxed tracking-[0.25em] text-[#c4d4df] sm:text-xs">
+              Explore the hidden. Question the known.
             </p>
-            <div className="mt-12 h-[3px] w-48 overflow-hidden rounded-full bg-white/10">
-              <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#8ddbe5] via-[#f4dba4] to-[#8ddbe5]"
-                style={{ animation: 'loadingSweep 1.6s ease-in-out infinite' }} />
+            <div className="mt-11 h-[3px] w-52 overflow-hidden rounded-full bg-white/10 shadow-[0_0_18px_rgba(141,219,229,.12)]">
+              <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-[#f4dba4] to-[#8ddbe5]"
+                style={{ animation: 'loadingSweep 1.8s cubic-bezier(.4,0,.2,1) infinite' }} />
             </div>
-            <p className="mt-5 font-body text-[10px] font-bold uppercase tracking-[0.3em] text-[#f4dba4]/80">
-              Preparing your experience
+            <p className="mt-5 font-body text-[9px] font-bold uppercase tracking-[0.34em] text-[#e4c88f]/85 sm:text-[10px]">
+              Opening the gates · Preparing your experience
             </p>
           </div>
-          <style>{`@keyframes loadingSweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }`}</style>
+          <style>{`@keyframes loadingSweep { 0% { transform: translateX(-120%); } 100% { transform: translateX(270%); } }
+            @keyframes iconFloat { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-7px) scale(1.025); } }
+            @keyframes logoOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+            @media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none !important; } }`}</style>
         </div>
       )}
 
