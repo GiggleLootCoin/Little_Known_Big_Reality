@@ -871,7 +871,7 @@ function buildShaolinPagoda(
       new THREE.Vector2(rTop, height),
       new THREE.Vector2(0.001, height),
     ];
-    const geo = new THREE.LatheGeometry(pts, 8);
+    const geo = new THREE.LatheGeometry(pts, 48);
     geo.rotateY(Math.PI / 8);
     geo.computeVertexNormals();
     return geo;
@@ -884,7 +884,7 @@ function buildShaolinPagoda(
   g.add(roof1);
 
   // Upper Story Gallery
-  const upperDrum = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.6, 2.6, 8), lacquerMat);
+  const upperDrum = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.6, 2.6, 48), lacquerMat);
   upperDrum.position.y = 8.4;
   upperDrum.rotation.y = Math.PI / 8;
   g.add(upperDrum);
