@@ -1137,7 +1137,7 @@ export default function App() {
               <div className="pt-2 border-t border-white/15">
                 <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Four Mysterious Gates. Countless Questions.</div>
                 <p>
-                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate (name unconfirmed)</strong> form part of the wider mystery surrounding the world. Their stories, passages and the lands associated with them invite further exploration.
+                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate</strong> form part of the wider mystery surrounding the world. The fourth gate's historical name remains unconfirmed. Their stories, passages and the lands associated with them invite further exploration.
                 </p>
               </div>
 
