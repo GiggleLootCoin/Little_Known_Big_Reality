@@ -84,6 +84,43 @@ interface ArchivedScroll {
   reflection: string;
 }
 
+function splitSpeechText(text: string, maxLength = 180): string[] {
+  const normalized = text.replace(/\\s+/g, ' ').trim();
+  if (!normalized) return [];
+  const sentences = normalized.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [normalized];
+  const chunks: string[] = [];
+  let current = '';
+  for (const sentence of sentences) {
+    const part = sentence.trim();
+    if (!part) continue;
+    if (part.length <= maxLength) {
+      if (current && (current.length + part.length + 1) > maxLength) {
+        chunks.push(current);
+        current = part;
+      } else {
+        current = current ? current + ' ' + part : part;
+      }
+      continue;
+    }
+    if (current) {
+      chunks.push(current);
+      current = '';
+    }
+    let fragment = '';
+    for (const word of part.split(/\\s+/)) {
+      if (fragment && fragment.length + word.length + 1 > maxLength) {
+        chunks.push(fragment);
+        fragment = word;
+      } else {
+        fragment = fragment ? fragment + ' ' + word : word;
+      }
+    }
+    if (fragment) current = fragment;
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SanctuaryEngine | null>(null);
@@ -213,75 +250,86 @@ export default function App() {
 
       stopSpeaking();
       const reqId = ttsReqIdRef.current;
+      const stillAllowed = () =>
+        ttsReqIdRef.current === reqId &&
+        (force || (voiceEnabledRef.current && !snapRef.current.muted));
 
-      const speakOnDevice = () => {
-        if (ttsReqIdRef.current !== reqId || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
-        if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
-        const utterance = new SpeechSynthesisUtterance(clean);
-        utterance.lang = 'en-US';
-        utterance.rate = 0.96;
-        const availableVoices = window.speechSynthesis.getVoices();
-        utterance.voice = availableVoices.find((candidate) => /^en(-|_)/i.test(candidate.lang)) || null;
-        setSpeaking(true);
-        engineRef.current?.setVoiceDucking(true);
-        const finish = () => {
-          if (ttsReqIdRef.current === reqId) {
-            setSpeaking(false);
-            engineRef.current?.setVoiceDucking(false);
-          }
-        };
-        utterance.onend = finish;
-        utterance.onerror = finish;
-        window.speechSynthesis.speak(utterance);
+      setSpeaking(true);
+      engineRef.current?.setVoiceDucking(true);
+
+      const speakOnDevice = async () => {
+        if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+        const chunks = splitSpeechText(clean, 180);
+        for (const chunk of chunks) {
+          if (!stillAllowed()) return;
+          await new Promise<void>((resolve) => {
+            const utterance = new SpeechSynthesisUtterance(chunk);
+            utterance.lang = 'en-US';
+            utterance.rate = 0.96;
+            const availableVoices = window.speechSynthesis.getVoices();
+            utterance.voice = availableVoices.find((candidate) => /^en(-|_)/i.test(candidate.lang)) || null;
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(safetyTimer);
+              resolve();
+            };
+            const safetyTimer = window.setTimeout(finish, Math.max(12000, chunk.length * 180));
+            utterance.onend = finish;
+            utterance.onerror = finish;
+            window.speechSynthesis.speak(utterance);
+          });
+        }
       };
 
       try {
+        // Prefer the natural server-generated voice. The device engine is only a fallback.
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: clean, voice, style }),
         });
+        if (!stillAllowed()) return;
         if (!res.ok) {
-          speakOnDevice();
+          await speakOnDevice();
           return;
         }
         const data = await res.json();
-        if (ttsReqIdRef.current !== reqId) return;
+        if (!stillAllowed()) return;
         if (!data?.audioBase64) {
-          speakOnDevice();
+          await speakOnDevice();
           return;
         }
-        if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
 
         const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
         ttsAudioRef.current = audio;
-        setSpeaking(true);
-        engineRef.current?.setVoiceDucking(true);
-
-        const cleanup = () => {
-          if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-          if (ttsReqIdRef.current === reqId) {
-            setSpeaking(false);
-            engineRef.current?.setVoiceDucking(false);
-          }
-        };
-        audio.onended = cleanup;
-        audio.onerror = () => {
-          cleanup();
-          speakOnDevice();
-        };
-        try {
-          await audio.play();
-        } catch {
-          cleanup();
-          speakOnDevice();
-        }
+        const played = await new Promise<boolean>((resolve) => {
+          audio.onended = () => resolve(true);
+          audio.onerror = () => resolve(false);
+          audio.play().then(() => undefined).catch(() => resolve(false));
+        });
+        if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+        if (!played && stillAllowed()) await speakOnDevice();
       } catch {
-        speakOnDevice();
+        if (stillAllowed()) await speakOnDevice();
+      } finally {
+        if (ttsReqIdRef.current === reqId) {
+          ttsAudioRef.current = null;
+          setSpeaking(false);
+          engineRef.current?.setVoiceDucking(false);
+        }
       }
     },
     [stopSpeaking]
   );
+
+  const prologueContentRef = useRef<HTMLDivElement | null>(null);
+  const readPrologueAloud = useCallback(() => {
+    const fullPrologue = prologueContentRef.current?.innerText?.trim();
+    if (!fullPrologue) return;
+    void speakResponse(fullPrologue, 'Fenrir', 'Warm, expressive, measured documentary narration with natural pauses', true);
+  }, [speakResponse]);
 
   useEffect(() => {
     const touchCapable =
@@ -1103,12 +1151,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setPrologueOpen(true);
-                void speakResponse(
-                  "What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.",
-                  'Fenrir',
-                  'deep wise cinematic narration',
-                  true
-                );
+                window.setTimeout(readPrologueAloud, 80);
               }}
               className="inline-flex items-center gap-2 px-6 py-4 rounded-full border border-[#f4d48c]/75 bg-[#10151e]/85 text-[#f4d48c] font-body text-xs font-bold tracking-[0.14em] uppercase shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-all duration-150 hover:bg-[#f4d48c]/20 cursor-pointer whitespace-nowrap"
             >
@@ -1148,12 +1191,7 @@ export default function App() {
                     if (speaking) {
                       stopSpeaking();
                     } else {
-                      void speakResponse(
-                        "What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.",
-                        'Fenrir',
-                        'deep wise cinematic narration',
-                        true
-                      );
+                      readPrologueAloud();
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#f4d48c]/50 bg-[#f4d48c]/15 text-[#f4d48c] text-xs font-bold hover:bg-[#f4d48c]/30 cursor-pointer"
@@ -1175,7 +1213,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-4 text-xs sm:text-sm leading-relaxed text-[#dbe4ee] font-body">
+            <div ref={prologueContentRef} className="space-y-4 text-xs sm:text-sm leading-relaxed text-[#dbe4ee] font-body">
               <p className="font-display text-sm sm:text-base font-bold text-[#f7dca0] tracking-wide">
                 Explore the hidden. Question the known. Discover the unexpected.
               </p>
