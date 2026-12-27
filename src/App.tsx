@@ -966,6 +966,24 @@ export default function App() {
             background: 'radial-gradient(ellipse at 50% 38%, #27364a 0%, #111b2a 48%, #050911 100%)',
           }}
         >
+          <video
+            className="absolute inset-0 h-full w-full object-cover"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+            poster={`${import.meta.env.BASE_URL}assets/aistudio/sanctuary_visual_mockup_1798321055043.jpg`}
+          >
+            <source src={`${import.meta.env.BASE_URL}assets/aistudio/00576f92-fc49-4dcd-bdfc-f51f7ddf585a_a2ff5806.mp4`} type="video/mp4" />
+          </video>
+          <div className="absolute inset-0 pointer-events-none" style={{
+            background: 'linear-gradient(180deg, rgba(3,8,15,.58) 0%, rgba(5,10,18,.42) 38%, rgba(3,7,13,.82) 100%)',
+          }} />
+          <div className="absolute inset-0 pointer-events-none" style={{
+            background: 'radial-gradient(ellipse at 50% 42%, rgba(8,18,30,.08) 0%, rgba(3,7,13,.48) 78%)',
+          }} />
           <div className="absolute inset-0 pointer-events-none opacity-25" style={{
             backgroundImage: 'linear-gradient(rgba(244,219,164,0.075) 1px, transparent 1px), linear-gradient(90deg, rgba(244,219,164,0.075) 1px, transparent 1px)',
             backgroundSize: '54px 54px',
