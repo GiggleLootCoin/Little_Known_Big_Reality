@@ -32,6 +32,16 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  // Lightweight health check for free hosting providers and uptime diagnostics.
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      app: 'Little Known Big Reality',
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      voiceMode: 'device-fallback',
+    });
+  });
+
   // Fresh, non-repetitive first-meeting greeting generated dynamically for every traveler encounter
   app.post('/api/greet', async (req, res) => {
     try {
