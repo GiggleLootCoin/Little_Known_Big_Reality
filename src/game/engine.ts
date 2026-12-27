@@ -319,8 +319,8 @@ export class SanctuaryEngine {
         const gpu = String(probe.getParameter(param));
         const maxTex = Number(probe.getParameter(probe.MAX_TEXTURE_SIZE)) || 0;
         return (
-          /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
-          maxTex < 4096
+          /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Basic Render|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
+          maxTex < 2048
         );
       } catch {
         return true;
