@@ -105,7 +105,6 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       uSunDir: { value: new THREE.Vector3(0.55, 0.34, -0.58).normalize() },
       uSunGlow: { value: new THREE.Color(0xffe6b8) },
       uEraTint: { value: new THREE.Color(0xffffff) },
-      uStarIntensity: { value: 0.85 },
       uSkyTex: { value: skyTex || null },
       uHasSkyTex: { value: skyTex ? 1.0 : 0.0 },
     },
@@ -124,7 +123,6 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       uniform vec3 uSunDir;
       uniform vec3 uSunGlow;
       uniform vec3 uEraTint;
-      uniform float uStarIntensity;
       uniform sampler2D uSkyTex;
       uniform float uHasSkyTex;
       varying vec3 vDir;
@@ -172,22 +170,6 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
           float panoWeight = smoothstep(-0.08, 0.06, d.y) * smoothstep(0.86, 0.24, d.y);
           vec3 tintedPano = pano * mix(vec3(1.0), uHorizon * 1.1, 0.48);
           col = mix(col, tintedPano, panoWeight * 0.45);
-        }
-
-        // Crisp twinkling twilight Crestline stars across the firmament vault
-        if (uStarIntensity > 0.02 && d.y > 0.06) {
-          vec2 starUv = vec2(atan(d.z, d.x) * 48.0, d.y * 96.0);
-          vec2 cell = floor(starUv);
-          vec2 f = fract(starUv) - 0.5;
-          float rnd = hash21(cell);
-          if (rnd > 0.84) {
-            vec2 offset = vec2(hash21(cell + 17.3) - 0.5, hash21(cell + 43.1) - 0.5) * 0.65;
-            float dist = length(f - offset);
-            float twinkle = 0.65 + 0.35 * sin(uTime * (2.2 + rnd * 3.5) + rnd * 40.0);
-            float star = smoothstep(0.16, 0.0, dist) * twinkle * smoothstep(0.08, 0.34, d.y);
-            vec3 starCol = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.92, 0.78), fract(rnd * 13.7));
-            col += starCol * star * uStarIntensity * 1.15;
-          }
         }
 
         // Luminous drifting firmament clouds above the sculpted mountain peaks
@@ -1943,20 +1925,6 @@ export class SanctuaryEngine {
       if (skyMat.uniforms.uEraTint) {
         const targetTint = this.realm === 'surface' && this.summonedGuest ? this.eraTintColor : _colorA.setHex(0xffffff);
         skyMat.uniforms.uEraTint.value.lerp(targetTint, Math.min(1, dt * 2.5));
-      }
-      if (skyMat.uniforms.uStarIntensity) {
-        const targetStars =
-          this.realm === 'surface'
-            ? 0.92
-            : this.realm === 'atlantis' || this.realm === 'tartaria' || this.realm === 'lemuria'
-              ? 0.55
-              : 0.32;
-        skyMat.uniforms.uStarIntensity.value = THREE.MathUtils.damp(
-          skyMat.uniforms.uStarIntensity.value,
-          targetStars,
-          rate,
-          dt
-        );
       }
     }
 
