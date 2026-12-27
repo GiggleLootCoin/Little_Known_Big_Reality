@@ -1,4 +1,4 @@
-name: Verify game
+name: Verify game and performance
 
 on:
   workflow_dispatch:
