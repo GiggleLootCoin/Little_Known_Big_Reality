@@ -9,6 +9,8 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
+    // GitHub Pages serves this project under its repository path.
+    base: '/Little_Known_Big_Reality/',
     plugins: [
       react(),
       tailwindcss(),
