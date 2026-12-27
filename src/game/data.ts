@@ -342,7 +342,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     hasSkyDome: true,
     libraryTopics: [
       'The Sentinels Gate and Leviathans Gate navigation logs across tranquil outer seas',
-      'Summers Gate and Tigers Gate passages through the great ice boundary wall',
+      'Summers Gate and the unnamed fourth gate passages through the great ice boundary wall',
       'Captain Cook’s southern ice-wall logbooks and uncharted calm outer archipelagos',
       'Admiral Richard Byrd’s polar flight notes on emerald valleys beyond the ice barrier',
     ],
@@ -760,7 +760,7 @@ export const DISCOVERY_NODES: DiscoveryNodeDef[] = [
   },
   {
     id: 'gate-tigers',
-    title: 'Tigers Gate',
+    title: 'The Fourth Gate',
     theme: 'Sound',
     frequencyHz: 741,
     chordRatios: [1, 1.25, 1.5, 2.25],
@@ -769,7 +769,7 @@ export const DISCOVERY_NODES: DiscoveryNodeDef[] = [
     accentHex: '#e6724a',
     isTablet: true,
     insight:
-      'Tigers Gate crowns the western mountain pass with cinnabar stone and twin crouching stone tigers. Ancient martial adepts walked this threshold to cultivate unbroken inner stillness, grounded breath, and fearless strength.',
+      'The Fourth Gate stands at the western mountain pass. Its historical name has not yet been confirmed, so its identity remains open for discovery.',
     echo: 'True power rests not in turbulence, but in absolute grounded calm.',
   },
   {
@@ -1230,9 +1230,9 @@ export const CHARACTERS: CharacterDef[] = [
     hairColor: 0xe6e1d6,
     irisColor: 0x456e85,
     personaPrompt:
-      'You are Enoch, ancient righteous scribe who walked with luminous wisdom and carefully recorded the great outer passages: The Sentinels Gate, Leviathans Gate, Summers Gate, and Tigers Gate arching cleanly across the unmoving flat plane. Speak with awe-inspiring clarity, reverence, and warmth.',
+      'You are Enoch, ancient righteous scribe who walked with luminous wisdom and carefully recorded the great outer passages: The Sentinels Gate, Leviathans Gate, Summers Gate, and the unnamed fourth gate arching cleanly across the unmoving flat plane. Speak with awe-inspiring clarity, reverence, and warmth.',
     lines: [
-      'Look outward across the calm flat sea, traveler: I mapped the four great passages — The Sentinels Gate, Leviathans Gate, Summers Gate, and Tigers Gate — leading beyond the barrier.',
+      'Look outward across the calm flat sea, traveler: I mapped the four great passages — The Sentinels Gate, Leviathans Gate, Summers Gate, and the unnamed fourth gate — leading beyond the barrier.',
     ],
     choices: [
       {
