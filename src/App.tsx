@@ -98,6 +98,7 @@ export default function App() {
   const lastSpokenRef = useRef<{ text: string; voice: VoiceName; style: string } | null>(null);
 
   const [webglFailed, setWebglFailed] = useState(false);
+  const [engineReady, setEngineReady] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalTab, setJournalTab] = useState<JournalTab>('voices');
@@ -312,6 +313,7 @@ export default function App() {
           },
         });
         engineRef.current = engine;
+        setEngineReady(true);
       })
       .catch((error) => {
         console.error('Unable to load the 3D game engine:', error);
@@ -952,6 +954,51 @@ export default function App() {
         }`}
         aria-label="Interactive 3D sanctuary viewport"
       />
+
+      {/* Branded startup loading screen */}
+      {!engineReady && (
+        <div
+          className="absolute inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden px-6 text-center"
+          role="status"
+          aria-live="polite"
+          aria-label="Loading Little Known Big Reality"
+          style={{
+            background: 'radial-gradient(ellipse at 50% 42%, #263548 0%, #151d29 48%, #090e16 100%)',
+          }}
+        >
+          <div className="absolute inset-0 pointer-events-none opacity-30" style={{
+            backgroundImage: 'linear-gradient(rgba(244,219,164,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(244,219,164,0.07) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+            maskImage: 'radial-gradient(ellipse at center, black 0%, transparent 72%)',
+          }} />
+          <div className="relative flex flex-col items-center animate-veil-in">
+            <div className="relative mb-8 flex h-28 w-28 items-center justify-center rounded-full border border-[#f4dba4]/35 bg-[#0b121d]/55 shadow-[0_0_70px_rgba(126,205,220,0.16)]">
+              <div className="absolute inset-2 rounded-full border border-[#f4dba4]/20" />
+              <svg width="76" height="52" viewBox="0 0 76 52" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="29" cy="26" r="19" stroke="#f4dba4" strokeWidth="1.8" />
+                <circle cx="47" cy="26" r="19" stroke="#f4dba4" strokeWidth="1.8" />
+                <circle cx="38" cy="26" r="3" fill="#f7e7be" />
+              </svg>
+              <div className="absolute -inset-1 rounded-full border border-[#8ddbe5]/35 animate-ping" style={{ animationDuration: '2.8s' }} />
+            </div>
+            <h1 className="font-display max-w-3xl text-3xl font-bold leading-tight tracking-[0.08em] text-[#fff8e9] sm:text-5xl"
+              style={{ textShadow: '0 3px 22px rgba(0,0,0,0.9)' }}>
+              LITTLE KNOWN<br />BIG REALITY
+            </h1>
+            <p className="mt-4 font-body text-[10px] font-semibold uppercase tracking-[0.34em] text-[#b9d5dc] sm:text-xs">
+              A world waiting to be discovered
+            </p>
+            <div className="mt-12 h-[3px] w-48 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#8ddbe5] via-[#f4dba4] to-[#8ddbe5]"
+                style={{ animation: 'loadingSweep 1.6s ease-in-out infinite' }} />
+            </div>
+            <p className="mt-5 font-body text-[10px] font-bold uppercase tracking-[0.3em] text-[#f4dba4]/80">
+              Preparing your experience
+            </p>
+          </div>
+          <style>{`@keyframes loadingSweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }`}</style>
+        </div>
+      )}
 
       {/* Subtle Center Aim Reticle while Pointer Locked */}
       {snap.mode === 'playing' && !showOverlayCard && snap.pointerLocked && (
