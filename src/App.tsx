@@ -5,10 +5,14 @@ import {
   ChevronRight,
   Clock,
   Compass,
+  ExternalLink,
   Eye,
   Gem,
+  Globe,
   Library,
   Loader2,
+  Mic,
+  MicOff,
   Radio,
   RotateCcw,
   Send,
@@ -58,9 +62,15 @@ const TOTAL_VOICES = CHARACTERS.length;
 
 type JournalTab = 'voices' | 'scrolls' | 'artifacts' | 'records';
 
-interface ChatMessage {
+export interface ChatCitation {
+  url: string;
+  title?: string;
+}
+
+export interface ChatMessage {
   role: 'user' | 'model';
   text: string;
+  citations?: ChatCitation[];
 }
 
 interface ArchivedScroll {
@@ -116,6 +126,20 @@ export default function App() {
   const [greetLoading, setGreetLoading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+
+  // Hands-Free Live Voice Chat state
+  const [handsFree, setHandsFree] = useState(false);
+  const [speechActive, setSpeechActive] = useState(false);
+  const [interimText, setInterimText] = useState('');
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const speechRecognitionRef = useRef<any>(null);
+  const speechSilenceTimerRef = useRef<any>(null);
+  const handsFreeRef = useRef(handsFree);
+  handsFreeRef.current = handsFree;
+  const speakingRef = useRef(speaking);
+  speakingRef.current = speaking;
+  const isStreamingRef = useRef(false);
+  const accumulatedSpeechRef = useRef('');
 
   // Massive Library AI Scroll Reader state
   const [activeScroll, setActiveScroll] = useState<ArchivedScroll | null>(null);
@@ -419,7 +443,133 @@ export default function App() {
     }
   }, [snap.activeLectern?.id, fetchLibraryScroll]);
 
-  // Live AI conversation send handler (supports both built-in figures & Time Machine guests)
+  // Hands-free continuous speech recognition
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const SpeechRecognition =
+      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
+      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setSpeechSupported(false);
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecognition();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = 'en-US';
+
+      rec.onstart = () => {
+        setSpeechActive(true);
+      };
+
+      rec.onresult = (event: any) => {
+        if (!handsFreeRef.current || speakingRef.current || isStreamingRef.current) return;
+        let interim = '';
+        let final = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            final += event.results[i][0].transcript;
+          } else {
+            interim += event.results[i][0].transcript;
+          }
+        }
+
+        const candidate = (final || interim).trim();
+        if (candidate) {
+          accumulatedSpeechRef.current = candidate;
+          setInterimText(candidate);
+          // Auto-send after 1.15s of silence
+          if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+          speechSilenceTimerRef.current = setTimeout(() => {
+            const toSend = accumulatedSpeechRef.current;
+            accumulatedSpeechRef.current = '';
+            setInterimText('');
+            if (toSend && !speakingRef.current && !isStreamingRef.current) {
+              void sendCharacterMessage(toSend);
+            }
+          }, 1150);
+        }
+      };
+
+      rec.onerror = (e: any) => {
+        if (e.error === 'no-speech') return;
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          setHandsFree(false);
+          setSpeechActive(false);
+        }
+      };
+
+      rec.onend = () => {
+        setSpeechActive(false);
+        if (
+          handsFreeRef.current &&
+          !speakingRef.current &&
+          !isStreamingRef.current &&
+          (snapRef.current.activeCharacter || snapRef.current.activeTimeGuest)
+        ) {
+          try {
+            rec.start();
+          } catch {
+            // Already started
+          }
+        }
+      };
+
+      speechRecognitionRef.current = rec;
+    } catch {
+      setSpeechSupported(false);
+    }
+
+    return () => {
+      try {
+        speechRecognitionRef.current?.stop();
+      } catch {
+        // cleanup
+      }
+      if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+    };
+  }, []);
+
+  // Manage speech recognition activation based on hands-free mode and audio playback
+  useEffect(() => {
+    const rec = speechRecognitionRef.current;
+    if (!rec) return;
+
+    const shouldListen =
+      handsFree &&
+      !speaking &&
+      (snap.activeCharacter || snap.activeTimeGuest) &&
+      !snap.muted;
+
+    if (shouldListen) {
+      try {
+        rec.start();
+      } catch {
+        // Already started
+      }
+    } else {
+      try {
+        rec.stop();
+      } catch {
+        // Already stopped
+      }
+      setSpeechActive(false);
+      setInterimText('');
+      if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+    }
+  }, [handsFree, speaking, snap.activeCharacter?.id, snap.activeTimeGuest?.id, snap.muted]);
+
+  useEffect(() => {
+    if (!snap.activeCharacter && !snap.activeTimeGuest) {
+      setInterimText('');
+      setHandsFree(false);
+    }
+  }, [snap.activeCharacter?.id, snap.activeTimeGuest?.id]);
+
+  // Live AI conversation send handler (supports streaming & live Google Search citations)
   const sendCharacterMessage = async (textToSend: string) => {
     const ch = snap.activeCharacter;
     const guest = snap.activeTimeGuest;
@@ -427,18 +577,29 @@ export default function App() {
     const trimmed = textToSend.trim();
     if (!targetId || !trimmed || chatLoading || greetLoading) return;
 
+    // Pause mic while transmitting
+    try {
+      speechRecognitionRef.current?.stop();
+    } catch {
+      // safe
+    }
+    setInterimText('');
+    accumulatedSpeechRef.current = '';
+    if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+
     const history = chatByChar[targetId] || [];
     const nextHistory: ChatMessage[] = [...history, { role: 'user', text: trimmed }];
     setChatByChar((prev) => ({ ...prev, [targetId]: nextHistory }));
     setChatInput('');
     setChatError(null);
     setChatLoading(true);
+    isStreamingRef.current = true;
     const toneHz = ch ? ch.greetingHz * 1.12 : 528;
     engineRef.current?.playResponseTone(toneHz);
 
     try {
       const current = snapRef.current;
-      const res = await fetch('/api/converse', {
+      const res = await fetch('/api/converse/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -455,21 +616,107 @@ export default function App() {
           },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Unable to reach AI conversation service.');
+
+      if (!res.ok || !res.body) {
+        // Fallback to standard converse endpoint if stream fails
+        const fallbackRes = await fetch('/api/converse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: ch ? ch.name : guest!.name,
+            role: ch ? ch.role : `${guest!.role} (${guest!.yearLabel})`,
+            realm: ch ? REALM_META[ch.realm].name : guest!.eraTitle,
+            personaPrompt: ch ? ch.personaPrompt : guest!.personaPrompt,
+            message: trimmed,
+            history,
+            context: {
+              recordsFound: current.discoveredIds.length,
+              treasuresFound: current.artifactIds.length,
+              figuresMet: current.metIds.length,
+            },
+          }),
+        });
+        const fallbackData = await fallbackRes.json();
+        if (!fallbackRes.ok) throw new Error(fallbackData.error || 'Unable to converse.');
+        setChatByChar((prev) => ({
+          ...prev,
+          [targetId]: [
+            ...(prev[targetId] || nextHistory),
+            { role: 'model', text: fallbackData.reply, citations: fallbackData.citations },
+          ],
+        }));
+        engineRef.current?.playResponseTone(ch ? ch.greetingHz * 1.25 : 639);
+        const vp = ch ? getCharacterVoice(ch.id) : { voice: guest!.voice, style: guest!.voiceStyle };
+        void speakResponse(fallbackData.reply, vp.voice, vp.style);
+        return;
       }
+
+      // Add placeholder model message for real-time text streaming
       setChatByChar((prev) => ({
         ...prev,
-        [targetId]: [...(prev[targetId] || nextHistory), { role: 'model', text: data.reply }],
+        [targetId]: [...(prev[targetId] || nextHistory), { role: 'model', text: '' }],
       }));
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let accumulated = '';
+      let citations: ChatCitation[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split('\n');
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.type === 'delta' && data.text) {
+                accumulated += data.text;
+                setChatByChar((prev) => {
+                  const curr = prev[targetId] || [];
+                  if (curr.length === 0) return prev;
+                  const updated = [...curr];
+                  updated[updated.length - 1] = {
+                    ...updated[updated.length - 1],
+                    text: accumulated,
+                  };
+                  return { ...prev, [targetId]: updated };
+                });
+              } else if (data.type === 'done') {
+                if (data.citations) citations = data.citations;
+                if (data.reply) accumulated = data.reply;
+              } else if (data.type === 'error') {
+                throw new Error(data.error || 'Conversation error');
+              }
+            } catch {
+              // Ignore partial JSON chunks
+            }
+          }
+        }
+      }
+
+      // Finalize message with citations
+      setChatByChar((prev) => {
+        const curr = prev[targetId] || [];
+        if (curr.length === 0) return prev;
+        const updated = [...curr];
+        updated[updated.length - 1] = {
+          role: 'model',
+          text: accumulated,
+          citations: citations.length > 0 ? citations : undefined,
+        };
+        return { ...prev, [targetId]: updated };
+      });
+
       engineRef.current?.playResponseTone(ch ? ch.greetingHz * 1.25 : 639);
       const vp = ch ? getCharacterVoice(ch.id) : { voice: guest!.voice, style: guest!.voiceStyle };
-      void speakResponse(data.reply, vp.voice, vp.style);
+      void speakResponse(accumulated, vp.voice, vp.style);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Could not receive a live response right now.');
     } finally {
       setChatLoading(false);
+      isStreamingRef.current = false;
     }
   };
 
@@ -537,6 +784,10 @@ export default function App() {
         setRealmsOpen(false);
         setAudioMenuOpen(false);
         setTimeModalOpen((v) => !v);
+      } else if (e.code === 'KeyV') {
+        if (snap.activeCharacter || snap.activeTimeGuest) {
+          setHandsFree((v) => !v);
+        }
       } else if (e.code === 'Escape') {
         if (journalOpen) setJournalOpen(false);
         if (realmsOpen) setRealmsOpen(false);
@@ -1559,7 +1810,32 @@ export default function App() {
                             <div className="text-xs font-medium text-[#9fe6f0] mt-0.5">{guest.eraAtmosphere}</div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!speechSupported) {
+                                setChatError('Speech recognition is not supported in this browser. Please type below.');
+                                return;
+                              }
+                              setHandsFree((v) => !v);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold cursor-pointer transition-all ${
+                              handsFree
+                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_15px_rgba(52,211,153,0.35)]'
+                                : 'border-white/30 bg-white/8 text-white/90 hover:border-[#f4d48c] hover:text-[#f4d48c]'
+                            }`}
+                            title="Toggle Hands-Free Live Voice Chat (V)"
+                          >
+                            {handsFree ? (
+                              <Mic className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
+                            ) : (
+                              <MicOff className="w-3.5 h-3.5" />
+                            )}
+                            <span className="hidden sm:inline">{handsFree ? 'Hands-Free ON' : 'Hands-Free (V)'}</span>
+                            <span className="sm:hidden">{handsFree ? 'ON' : 'Voice'}</span>
+                          </button>
+
                           {speaking ? (
                             <button
                               type="button"
@@ -1590,6 +1866,7 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               stopSpeaking();
+                              setHandsFree(false);
                               engineRef.current?.closeOverlay();
                             }}
                             className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
@@ -1606,22 +1883,69 @@ export default function App() {
                         className="max-h-56 overflow-y-auto space-y-3 pr-1 mb-3.5"
                       >
                         {activeMessages.map((msg, i) => (
-                          <div
-                            key={i}
-                            className={`text-[15px] leading-relaxed font-medium ${
-                              msg.role === 'user' ? 'text-right text-[#f4d48c] italic' : 'text-left text-white'
-                            }`}
-                          >
-                            {msg.role === 'user' ? `“${msg.text}”` : msg.text}
+                          <div key={i} className="space-y-1">
+                            <div
+                              className={`text-[15px] leading-relaxed font-medium ${
+                                msg.role === 'user' ? 'text-right text-[#f4d48c] italic' : 'text-left text-white'
+                              }`}
+                            >
+                              {msg.role === 'user' ? `“${msg.text}”` : msg.text}
+                            </div>
+                            {msg.role === 'model' && msg.citations && msg.citations.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6de3f0] uppercase tracking-wider">
+                                  <Globe className="w-3 h-3 text-[#6de3f0]" /> Live Web:
+                                </span>
+                                {msg.citations.slice(0, 3).map((cit, cIdx) => (
+                                  <a
+                                    key={cIdx}
+                                    href={cit.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/8 hover:bg-white/16 text-[#e0f7fa] text-[11px] font-medium border border-[#5adbe6]/35 transition-colors"
+                                  >
+                                    <span className="max-w-[130px] truncate">{cit.title || 'Source'}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         ))}
+
+                        {/* Hands-free listening indicator & live voice preview */}
+                        {handsFree && (
+                          <div className="rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 animate-gentle-in">
+                            <div className="flex items-center gap-2.5 text-emerald-200 font-medium overflow-hidden">
+                              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                              </span>
+                              <span className="truncate">
+                                {speaking
+                                  ? `${displayName} is speaking…`
+                                  : interimText
+                                    ? `Hearing: “${interimText}”`
+                                    : 'Hands-Free Listening · Speak naturally anytime…'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setHandsFree(false)}
+                              className="text-[11px] font-semibold uppercase text-emerald-300 hover:text-white underline cursor-pointer shrink-0"
+                            >
+                              Pause
+                            </button>
+                          </div>
+                        )}
+
                         {(greetLoading || chatLoading) && (
                           <div className="flex items-center gap-2 text-sm font-medium text-[#d5dde8] py-1">
                             <Loader2 className="w-4 h-4 animate-spin text-[#f4d48c]" />
                             <span>
                               {greetLoading
                                 ? `${displayName} turns to greet you…`
-                                : 'Listening and answering…'}
+                                : 'Searching the live web & answering…'}
                             </span>
                           </div>
                         )}
@@ -1676,6 +2000,25 @@ export default function App() {
                           disabled={chatLoading || greetLoading}
                           className="flex-1 bg-white/10 border border-white/30 rounded-full px-4 py-2.5 text-sm font-medium text-white outline-none focus:border-[#f4d48c] placeholder:text-[#cbd5e1]"
                         />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!speechSupported) {
+                              setChatError('Speech recognition is not supported in this browser.');
+                              return;
+                            }
+                            setHandsFree((v) => !v);
+                          }}
+                          className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
+                            handsFree
+                              ? 'border-emerald-400 bg-emerald-500/30 text-emerald-200'
+                              : 'border-white/30 bg-white/10 text-white/80 hover:text-white hover:border-[#f4d48c]'
+                          }`}
+                          title="Hands-Free Voice Mode (V)"
+                          aria-label="Hands-free voice mode"
+                        >
+                          <Mic className="w-4 h-4" />
+                        </button>
                         <button
                           type="submit"
                           disabled={chatLoading || greetLoading || !chatInput.trim()}

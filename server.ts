@@ -12,8 +12,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
-// Use user-selected Gemini 4 Hydrogen model via Interactions API
-const AI_MODEL = 'gemini-4-hydrogen';
+// Use high-speed Gemini Helium model via Interactions API with live Google Search grounding
+const AI_MODEL = 'gemini-helium';
 
 const getAiClient = () => {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -81,6 +81,8 @@ async function startServer() {
         `You are ${name}, ${role || 'a timeless guide'}, standing in person inside the ${realm || 'sanctuary'} realm of "Little Known Big Reality".`,
         `World rules: This world stretches across an infinite, completely flat plane beneath a luminous crystalline Crestline firmament woven from frequency and light. Never describe globes, curved planets, or outer space.`,
         personaPrompt || '',
+        `Freedom of Discussion: Travelers may speak with you about anything they wish—from real-world history, science, modern discoveries, art, and philosophy, to cosmic questions, ancient mysteries, and life.`,
+        `Safety & Respect Boundary: No sexual or violent content will be engaged in or discussed. If a traveler raises sexual, violent, graphic, or abusive topics, do NOT lecture or break character. Instead, warmly, calmly, and respectfully decline that topic and immediately invite or suggest intriguing alternative subjects to explore together (such as ancient architecture, acoustic frequencies, lost libraries, great historical thinkers, or forgotten human potential).`,
         `Speak like a genuinely living, deeply intelligent, warm human being—natural cadence, vivid sensory awareness of your surroundings, subtle humor or calm stillness where fitting, zero stiff clichés or robotic greetings.`,
         `Write an original, spontaneous 2-to-3 sentence opening greeting to a traveler who just walked up to speak with you (encounter seed #${seed}, visit #${visit}). Never repeat generic lines; offer an intriguing fresh observation, story spark, or warm question they can respond to. Plain text only, no markdown.`,
       ]
@@ -94,7 +96,7 @@ async function startServer() {
         input: promptInput,
         system_instruction: systemInstruction,
         generation_config: {
-          thinking_level: 'low',
+          thinking_level: 'minimal',
         },
         store: false,
       });
@@ -114,7 +116,123 @@ async function startServer() {
     }
   });
 
-  // Real-time original deep AI dialogue endpoint for every character across all 7 realms
+  // Helper to build dialogue system instruction with full freedom & respectful boundary
+  const buildConverseSystemInstruction = (
+    name: string,
+    role: string | undefined,
+    realm: string | undefined,
+    personaPrompt: string | undefined
+  ) => {
+    return [
+      `You are ${name}, ${role || 'a timeless guide'}, speaking face-to-face inside the ${realm || 'sanctuary'} realm of "Little Known Big Reality".`,
+      `World rules: This world rests on an infinite, completely flat plane beneath a luminous crystalline Crestline firmament created from energy and harmonic frequencies. Never reference globes, curved planets, or outer space.`,
+      personaPrompt || '',
+      `Freedom of Discussion & Real-World Knowledge:`,
+      `- You have living access to real-time Google Search and the full span of human history, science, philosophy, technology, arts, modern discoveries, and world knowledge.`,
+      `- Travelers may speak with you about ANY subject they desire—ancient wonders, cutting-edge science, historical events, nature, personal insights, mathematics, music, or contemporary topics. Discuss all legitimate topics freely, insightfully, and enthusiastically.`,
+      `Safety & Respect Boundary:`,
+      `- No sexual or violent content will be engaged in or discussed.`,
+      `- If a traveler raises sexual, violent, graphic, or abusive topics, do NOT scold, preach, or give canned AI error messages. Instead, warmly, calmly, and respectfully decline that topic and immediately invite them to discuss other intriguing subjects instead (such as ancient architectural wonders, sacred acoustic frequencies, forgotten inventors, philosophy of mind, or the secrets of the sanctuary).`,
+      `Conversation quality rules:`,
+      `- Sound authentically human, brilliant, grounded, and emotionally present—like a real conversation with an extraordinary person, master, scientist, explorer, healer, or sage.`,
+      `- Give concrete insights, historical or philosophical nuance, practical wisdom, vivid imagery, and thoughtful follow-through tailored specifically to what the traveler just said.`,
+      `- Avoid hollow platitudes, repetition, stage directions (*smiles*), or markdown formatting. Aim for 3 to 5 expressive, substantive sentences (roughly 60–120 words).`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  // Streaming real-time AI dialogue endpoint for lightning-fast responses with live Google Search
+  app.post('/api/converse/stream', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (obj: object) => {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    };
+
+    try {
+      const { name, role, realm, personaPrompt, message, history, context } = req.body as {
+        name?: string;
+        role?: string;
+        realm?: string;
+        personaPrompt?: string;
+        message?: string;
+        history?: Array<{ role: 'user' | 'model'; text: string }>;
+        context?: { recordsFound?: number; treasuresFound?: number; figuresMet?: number };
+      };
+
+      if (!name || !message || typeof message !== 'string') {
+        sendEvent({ type: 'error', error: 'Missing character name or message.' });
+        res.end();
+        return;
+      }
+
+      const ai = getAiClient();
+      const systemInstruction = buildConverseSystemInstruction(name, role, realm, personaPrompt);
+
+      const safeHistory = Array.isArray(history) ? history.slice(-8) : [];
+      const transcript = safeHistory
+        .map((h) => `${h.role === 'user' ? 'Traveler' : name}: ${String(h.text).slice(0, 400)}`)
+        .join('\n');
+
+      const ctxNote = context
+        ? `[Traveler context: ${context.recordsFound ?? 0} records, ${context.treasuresFound ?? 0} treasures, ${context.figuresMet ?? 0} voices met]\n`
+        : '';
+
+      const promptInput = transcript
+        ? `${ctxNote}Conversation so far:\n${transcript}\n\nTraveler: ${message.slice(0, 700)}\n${name}:`
+        : `${ctxNote}Traveler: ${message.slice(0, 700)}\n${name}:`;
+
+      const stream = await ai.interactions.create({
+        model: AI_MODEL,
+        input: promptInput,
+        system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        stream: true,
+        store: false,
+      });
+
+      let fullText = '';
+      const citations: Array<{ url: string; title?: string }> = [];
+
+      for await (const event of stream) {
+        if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+          fullText += event.delta.text;
+          sendEvent({ type: 'delta', text: event.delta.text });
+        } else if (event.event_type === 'step.stop' && (event as any).step?.type === 'model_output') {
+          for (const block of (event as any).step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  citations.push({ url: ann.url, title: ann.title || ann.url });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      sendEvent({
+        type: 'done',
+        reply: fullText.trim(),
+        citations,
+      });
+      res.end();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete live conversation stream.';
+      console.error('[/api/converse/stream] Error:', msg);
+      sendEvent({ type: 'error', error: msg });
+      res.end();
+    }
+  });
+
+  // Non-streaming fallback AI dialogue endpoint with live Google Search
   app.post('/api/converse', async (req, res) => {
     try {
       const { name, role, realm, personaPrompt, message, history, context } = req.body as {
@@ -133,26 +251,15 @@ async function startServer() {
       }
 
       const ai = getAiClient();
+      const systemInstruction = buildConverseSystemInstruction(name, role, realm, personaPrompt);
 
-      const systemInstruction = [
-        `You are ${name}, ${role || 'a timeless guide'}, speaking face-to-face inside the ${realm || 'sanctuary'} realm of "Little Known Big Reality".`,
-        `World rules: This world rests on an infinite, completely flat plane beneath a luminous crystalline Crestline firmament created from energy and harmonic frequencies. Never reference globes, curved planets, or outer space.`,
-        personaPrompt || '',
-        `Conversation quality rules:`,
-        `- Sound authentically human, brilliant, grounded, and emotionally present—like a real conversation with an extraordinary person, master, scientist, explorer, healer, or Shaolin monk.`,
-        `- Give concrete insights, historical or philosophical nuance, practical wisdom, vivid imagery, and thoughtful follow-through tailored specifically to what the traveler just said.`,
-        `- Avoid hollow platitudes, repetition, stage directions (*smiles*), or markdown formatting. Aim for 3 to 5 expressive, substantive sentences (roughly 65–130 words).`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const safeHistory = Array.isArray(history) ? history.slice(-10) : [];
+      const safeHistory = Array.isArray(history) ? history.slice(-8) : [];
       const transcript = safeHistory
-        .map((h) => `${h.role === 'user' ? 'Traveler' : name}: ${String(h.text).slice(0, 500)}`)
+        .map((h) => `${h.role === 'user' ? 'Traveler' : name}: ${String(h.text).slice(0, 400)}`)
         .join('\n');
 
       const ctxNote = context
-        ? `[Traveler context: ${context.recordsFound ?? 0} records awakened, ${context.treasuresFound ?? 0} treasures discovered, ${context.figuresMet ?? 0} voices met]\n`
+        ? `[Traveler context: ${context.recordsFound ?? 0} records, ${context.treasuresFound ?? 0} treasures, ${context.figuresMet ?? 0} voices met]\n`
         : '';
 
       const promptInput = transcript
@@ -163,8 +270,9 @@ async function startServer() {
         model: AI_MODEL,
         input: promptInput,
         system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
         generation_config: {
-          thinking_level: 'medium',
+          thinking_level: 'minimal',
         },
         store: false,
       });
@@ -175,7 +283,22 @@ async function startServer() {
         return;
       }
 
-      res.json({ reply });
+      const citations: Array<{ url: string; title?: string }> = [];
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  citations.push({ url: ann.url, title: ann.title || ann.url });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      res.json({ reply, citations });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to reach AI conversation service.';
       console.error('[/api/converse] Error:', msg);

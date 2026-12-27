@@ -1762,6 +1762,291 @@ export function buildDualWorld(
   surfaceGroup.add(surfaceDust);
 
   // =========================================================================
+  // 1E. THE FOUR GREAT MONUMENTAL GATES (Sentinels, Leviathans, Summers, Tigers)
+  // =========================================================================
+  const cinnabarMat = new THREE.MeshStandardMaterial({
+    color: 0x9e3428,
+    map: textures.travertineMap,
+    normalMap: textures.travertineNormal,
+    roughness: 0.62,
+    metalness: 0.06,
+  });
+  const obsidianMat = new THREE.MeshPhysicalMaterial({
+    color: 0x16181d,
+    roughness: 0.14,
+    metalness: 0.82,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+  });
+  const marbleGateMat = new THREE.MeshStandardMaterial({
+    color: 0xfdfaf5,
+    map: textures.limestoneMap,
+    normalMap: textures.limestoneNormal,
+    roughness: 0.38,
+    metalness: 0.04,
+  });
+
+  // Base shared gate pillar geometry
+  const gatePillarGeo = new THREE.CylinderGeometry(0.58, 0.72, 8.4, 24);
+  const gateLintelGeo = new THREE.BoxGeometry(9.2, 1.25, 1.6);
+  const gateBaseGeo = new THREE.BoxGeometry(10.8, 0.55, 3.8);
+
+  // 1. THE SENTINELS GATE (East: [42, SURFACE_Y, 0], yaw = -Math.PI / 2)
+  const sentinelsGate = new THREE.Group();
+  sentinelsGate.position.set(42, SURFACE_Y, 0);
+  sentinelsGate.rotation.y = -Math.PI / 2;
+
+  const sBase = new THREE.Mesh(gateBaseGeo, limestoneMat);
+  sBase.position.y = 0.27;
+  sBase.castShadow = true;
+  sBase.receiveShadow = true;
+  sentinelsGate.add(sBase);
+
+  [-3.8, 3.8].forEach((px) => {
+    const col = new THREE.Mesh(gatePillarGeo, limestoneMat);
+    col.position.set(px, 4.45, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    sentinelsGate.add(col);
+
+    const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.06, 12, 32).rotateX(Math.PI / 2), brassMat);
+    bRing.position.set(px, 1.2, 0);
+    sentinelsGate.add(bRing);
+
+    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), limestoneMat);
+    tCap.position.set(px, 8.7, 0);
+    tCap.castShadow = true;
+    sentinelsGate.add(tCap);
+  });
+
+  const sLintel = new THREE.Mesh(gateLintelGeo, limestoneMat);
+  sLintel.position.y = 9.35;
+  sLintel.castShadow = true;
+  sentinelsGate.add(sLintel);
+
+  const sEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.25, 32).rotateX(Math.PI / 2), brassMat);
+  sEmblem.position.set(0, 9.35, 0.85);
+  sentinelsGate.add(sEmblem);
+
+  const sBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 2), amberCrystalMat);
+  sBeacon.position.set(0, 10.45, 0);
+  sentinelsGate.add(sBeacon);
+
+  // Twin sentinel guardian statues flanking the approach
+  [-5.4, 5.4].forEach((sx) => {
+    const sPed = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 1.2), travertineMat);
+    sPed.position.set(sx, 0.8, 1.2);
+    sPed.castShadow = true;
+    sentinelsGate.add(sPed);
+
+    const sTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 1.4, 16), limestoneMat);
+    sTorso.position.set(sx, 2.3, 1.2);
+    sTorso.castShadow = true;
+    sentinelsGate.add(sTorso);
+
+    const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), brassMat);
+    sHead.position.set(sx, 3.15, 1.2);
+    sentinelsGate.add(sHead);
+
+    const sHelm = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.45, 16), brassMat);
+    sHelm.position.set(sx, 3.45, 1.2);
+    sentinelsGate.add(sHelm);
+
+    const sStaff = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.6, 12), brassMat);
+    sStaff.position.set(sx + (sx > 0 ? -0.32 : 0.32), 2.6, 1.45);
+    sentinelsGate.add(sStaff);
+  });
+  surfaceGroup.add(sentinelsGate);
+
+  // 2. LEVIATHANS GATE (North: [0, SURFACE_Y, -42], yaw = 0)
+  const leviathansGate = new THREE.Group();
+  leviathansGate.position.set(0, SURFACE_Y, -42);
+  leviathansGate.rotation.y = 0;
+
+  const lBase = new THREE.Mesh(gateBaseGeo, cavernWallMat);
+  lBase.position.y = 0.27;
+  lBase.castShadow = true;
+  lBase.receiveShadow = true;
+  leviathansGate.add(lBase);
+
+  [-3.8, 3.8].forEach((px) => {
+    const col = new THREE.Mesh(gatePillarGeo, cavernWallMat);
+    col.position.set(px, 4.45, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    leviathansGate.add(col);
+
+    const waveRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.07, 12, 32).rotateX(Math.PI / 2), brassMat);
+    waveRing.position.set(px, 1.2, 0);
+    leviathansGate.add(waveRing);
+
+    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), cavernWallMat);
+    tCap.position.set(px, 8.7, 0);
+    tCap.castShadow = true;
+    leviathansGate.add(tCap);
+
+    // Sculpted Leviathan serpent finials curling outward
+    const sHorn = new THREE.Mesh(
+      new THREE.TorusGeometry(0.85, 0.12, 12, 24, Math.PI * 0.75),
+      brassMat
+    );
+    sHorn.position.set(px + (px > 0 ? 0.75 : -0.75), 9.6, 0);
+    sHorn.rotation.z = px > 0 ? -0.45 : 0.45;
+    leviathansGate.add(sHorn);
+  });
+
+  const lLintel = new THREE.Mesh(gateLintelGeo, cavernWallMat);
+  lLintel.position.y = 9.35;
+  lLintel.castShadow = true;
+  leviathansGate.add(lLintel);
+
+  const lBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 2), cyanCrystalMat);
+  lBeacon.position.set(0, 10.55, 0);
+  leviathansGate.add(lBeacon);
+
+  const lHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: 0x5adbe6,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  lHalo.position.set(0, 10.55, 0);
+  lHalo.scale.set(3.5, 3.5, 1);
+  leviathansGate.add(lHalo);
+  surfaceGroup.add(leviathansGate);
+
+  // 3. SUMMERS GATE (South: [0, SURFACE_Y, 42], yaw = Math.PI)
+  const summersGate = new THREE.Group();
+  summersGate.position.set(0, SURFACE_Y, 42);
+  summersGate.rotation.y = Math.PI;
+
+  const sumBase = new THREE.Mesh(gateBaseGeo, marbleGateMat);
+  sumBase.position.y = 0.27;
+  sumBase.castShadow = true;
+  sumBase.receiveShadow = true;
+  summersGate.add(sumBase);
+
+  [-3.8, 3.8].forEach((px) => {
+    const col = new THREE.Mesh(gatePillarGeo, marbleGateMat);
+    col.position.set(px, 4.45, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    summersGate.add(col);
+
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.065, 12, 32).rotateX(Math.PI / 2), brassMat);
+    goldRing.position.set(px, 1.2, 0);
+    summersGate.add(goldRing);
+
+    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), marbleGateMat);
+    tCap.position.set(px, 8.7, 0);
+    summersGate.add(tCap);
+  });
+
+  const sumLintel = new THREE.Mesh(gateLintelGeo, marbleGateMat);
+  sumLintel.position.y = 9.35;
+  sumLintel.castShadow = true;
+  summersGate.add(sumLintel);
+
+  // Radiating golden sunburst rays on Summers Gate crest
+  const sunCrest = new THREE.Group();
+  sunCrest.position.set(0, 10.3, 0);
+  for (let r = 0; r < 14; r++) {
+    const rAng = (r / 13) * Math.PI - Math.PI / 2;
+    const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 1.65, 8), brassMat);
+    ray.position.set(Math.sin(rAng) * 1.1, Math.cos(rAng) * 0.9, 0);
+    ray.rotation.z = -rAng;
+    sunCrest.add(ray);
+  }
+  summersGate.add(sunCrest);
+
+  const sumBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 2), amberCrystalMat);
+  sumBeacon.position.set(0, 10.45, 0);
+  summersGate.add(sumBeacon);
+  surfaceGroup.add(summersGate);
+
+  // 4. TIGERS GATE (West: [-42, SURFACE_Y, 0], yaw = Math.PI / 2)
+  const tigersGate = new THREE.Group();
+  tigersGate.position.set(-42, SURFACE_Y, 0);
+  tigersGate.rotation.y = Math.PI / 2;
+
+  const tigBase = new THREE.Mesh(gateBaseGeo, obsidianMat);
+  tigBase.position.y = 0.27;
+  tigBase.castShadow = true;
+  tigBase.receiveShadow = true;
+  tigersGate.add(tigBase);
+
+  [-3.8, 3.8].forEach((px) => {
+    const col = new THREE.Mesh(gatePillarGeo, cinnabarMat);
+    col.position.set(px, 4.45, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    tigersGate.add(col);
+
+    const oRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.07, 12, 32).rotateX(Math.PI / 2), obsidianMat);
+    oRing.position.set(px, 1.2, 0);
+    tigersGate.add(oRing);
+
+    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), cinnabarMat);
+    tCap.position.set(px, 8.7, 0);
+    tigersGate.add(tCap);
+  });
+
+  // Layered pagoda roof eaves with flared corners
+  const roofLow = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.55, 2.2), cinnabarMat);
+  roofLow.position.y = 9.35;
+  roofLow.castShadow = true;
+  tigersGate.add(roofLow);
+
+  const roofTop = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.4, 2.6), cinnabarMat);
+  roofTop.position.y = 9.85;
+  roofTop.castShadow = true;
+  tigersGate.add(roofTop);
+
+  [-5.8, 5.8].forEach((rx) => {
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.75, 8), brassMat);
+    finial.position.set(rx, 10.35, 0);
+    finial.rotation.z = rx > 0 ? -0.45 : 0.45;
+    tigersGate.add(finial);
+  });
+
+  // Crouching guardian tiger figures flanking the approach
+  [-5.4, 5.4].forEach((tx) => {
+    const tigPed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 1.8), obsidianMat);
+    tigPed.position.set(tx, 0.6, 1.2);
+    tigPed.castShadow = true;
+    tigersGate.add(tigPed);
+
+    const tigBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 1.35), cinnabarMat);
+    tigBody.position.set(tx, 1.45, 1.2);
+    tigBody.castShadow = true;
+    tigersGate.add(tigBody);
+
+    const tigHead = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.65), obsidianMat);
+    tigHead.position.set(tx, 1.9, 1.75);
+    tigHead.castShadow = true;
+    tigersGate.add(tigHead);
+  });
+
+  const tigBeacon = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.48, 2),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe65538,
+      emissive: 0xd63518,
+      emissiveIntensity: 1.45,
+      roughness: 0.1,
+      metalness: 0.2,
+      clearcoat: 1.0,
+    })
+  );
+  tigBeacon.position.set(0, 10.6, 0);
+  tigersGate.add(tigBeacon);
+  surfaceGroup.add(tigersGate);
+
+  // =========================================================================
   // 2. SEAMLESS DESCENT / ASCENT PASSAGE (Connecting Archway y=0 → Hidden y=-18)
   // =========================================================================
   const rampCurve = new THREE.CatmullRomCurve3([

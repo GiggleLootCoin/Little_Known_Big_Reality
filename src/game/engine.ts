@@ -323,13 +323,23 @@ export class SanctuaryEngine {
 
     this.isSoftwareGl = (() => {
       try {
-        const probe = document.createElement('canvas').getContext('webgl2');
+        if (
+          typeof navigator !== 'undefined' &&
+          (navigator.webdriver || /HeadlessChrome|PhantomJS/i.test(navigator.userAgent))
+        ) {
+          return true;
+        }
+        const probeCanvas = document.createElement('canvas');
+        const probe = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
         if (!probe) return true;
         const ext = probe.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
         const gpu = String(probe.getParameter(param));
-        probe.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        const maxTex = Number(probe.getParameter(probe.MAX_TEXTURE_SIZE)) || 0;
+        return (
+          /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
+          maxTex < 4096
+        );
       } catch {
         return true;
       }
@@ -356,6 +366,8 @@ export class SanctuaryEngine {
         antialias: !this.isSoftwareGl,
         powerPreference: 'high-performance',
       });
+      // Suppress spurious gl.validateProgram false positives (error 1282) in WebGL
+      this.renderer.debug.checkShaderErrors = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 0.98;
@@ -392,12 +404,12 @@ export class SanctuaryEngine {
       this.hemiLight = new THREE.HemisphereLight(0x99cef5, 0x6b583e, 0.62);
       this.scene.add(this.hemiLight);
 
-      // Ultra-sharp 4096x4096 directional sun shadows for maximum HD realism
+      // Studio key directional sun shadows: 2048x2048 for sharp realism without GPU buffer exhaustion
       this.sunLight = new THREE.DirectionalLight(0xfff0cc, 2.85);
       this.sunLight.position.set(22, 26, 18);
       this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.width = 4096;
-      this.sunLight.shadow.mapSize.height = 4096;
+      this.sunLight.shadow.mapSize.width = 2048;
+      this.sunLight.shadow.mapSize.height = 2048;
       this.sunLight.shadow.camera.near = 2;
       this.sunLight.shadow.camera.far = 78;
       this.sunLight.shadow.camera.left = -26;
@@ -492,25 +504,33 @@ export class SanctuaryEngine {
       }
 
       if (!this.isSoftwareGl) {
-        const dpr = this.renderer.getPixelRatio();
-        const rt = new THREE.WebGLRenderTarget(
-          Math.max(1, Math.floor(width * dpr)),
-          Math.max(1, Math.floor(height * dpr)),
-          { samples: 4, type: THREE.HalfFloatType }
-        );
-        this.composer = new EffectComposer(this.renderer, rt);
-        this.composer.addPass(new RenderPass(this.scene, this.camera));
-        // High-threshold HDR bloom so ONLY candle flames, golden terrace inlays, lotuses, and crystals bloom
-        this.bloomPass = new UnrealBloomPass(
-          new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-          0.24,
-          0.36,
-          0.88
-        );
-        this.bloomPass.enabled = true;
-        this.composer.addPass(this.bloomPass);
-        this.composer.addPass(new OutputPass());
-        this.renderer.compile(this.scene, this.camera);
+        try {
+          const dpr = this.renderer.getPixelRatio();
+          const rt = new THREE.WebGLRenderTarget(
+            Math.max(1, Math.floor(width * dpr)),
+            Math.max(1, Math.floor(height * dpr)),
+            { type: THREE.HalfFloatType }
+          );
+          this.composer = new EffectComposer(this.renderer, rt);
+          this.composer.addPass(new RenderPass(this.scene, this.camera));
+          // High-threshold HDR bloom so ONLY candle flames, golden terrace inlays, lotuses, and crystals bloom
+          this.bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+            0.24,
+            0.36,
+            0.88
+          );
+          this.bloomPass.enabled = true;
+          this.composer.addPass(this.bloomPass);
+          this.composer.addPass(new OutputPass());
+          try {
+            this.renderer.compile(this.scene, this.camera);
+          } catch {
+            // Non-fatal pre-warming warning ignore
+          }
+        } catch {
+          this.composer = null;
+        }
       }
 
       return true;
@@ -552,9 +572,13 @@ export class SanctuaryEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    if (this.composer) this.composer.setSize(width, height);
-    if (this.bloomPass) {
-      this.bloomPass.resolution.set(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)));
+    try {
+      if (this.composer) this.composer.setSize(width, height);
+      if (this.bloomPass) {
+        this.bloomPass.resolution.set(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)));
+      }
+    } catch {
+      // Ignore resize errors if context was reset
     }
   };
 
@@ -1173,7 +1197,12 @@ export class SanctuaryEngine {
     this.updateBurstParticles(dt);
 
     if (this.composer) {
-      this.composer.render();
+      try {
+        this.composer.render();
+      } catch {
+        this.composer = null;
+        this.renderer.render(this.scene, this.camera);
+      }
     } else {
       this.renderer.render(this.scene, this.camera);
     }

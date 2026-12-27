@@ -250,7 +250,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     floorY: SURFACE_Y,
     spawnPos: [0, SURFACE_Y + 1.72, 11.4],
     spawnYaw: 0,
-    maxRadius: 28,
+    maxRadius: 54,
     fogColor: 0x162b4a,
     fogDensity: 0,
     bgColor: 0x162b4a,
@@ -716,6 +716,62 @@ export const LIBRARY_LECTERNS: LibraryLecternDef[] = [
 
 // 6 Curated Akashic Records (2 on Surface, 4 Beneath the Veil)
 export const DISCOVERY_NODES: DiscoveryNodeDef[] = [
+  {
+    id: 'gate-sentinels',
+    title: 'The Sentinels Gate',
+    theme: 'History',
+    frequencyHz: 432,
+    chordRatios: [1, 1.25, 1.5, 2],
+    realm: 'surface',
+    position: [38, 0, 0],
+    accentHex: '#f2c875',
+    isTablet: true,
+    insight:
+      'The Sentinels Gate stands as the monumental eastern watch-portal across the infinite plains. Ancient logs record guardian observers who stood here in unbroken stillness, tracking harmonic sunbursts along the horizon.',
+    echo: 'Those who watch with patience behold the timeless rhythm behind all things.',
+  },
+  {
+    id: 'gate-leviathans',
+    title: 'Leviathans Gate',
+    theme: 'Aether',
+    frequencyHz: 528,
+    chordRatios: [1, 1.25, 1.5, 2],
+    realm: 'surface',
+    position: [0, 0, -38],
+    accentHex: '#5adbe6',
+    isTablet: true,
+    insight:
+      'Leviathans Gate arches above the northern water passage, carved with aquatic serpents of bronze and living aqua springs. Navigators voyaged through its deep sapphire waters into tranquil outer seas.',
+    echo: 'The calmest waters carry the deepest currents across the flat expanse.',
+  },
+  {
+    id: 'gate-summers',
+    title: 'Summers Gate',
+    theme: 'Geometry',
+    frequencyHz: 639,
+    chordRatios: [1, 1.2, 1.5, 2],
+    realm: 'surface',
+    position: [0, 0, 38],
+    accentHex: '#f7d88c',
+    isTablet: true,
+    insight:
+      'Summers Gate faces the southern golden meadows, crowned by radiating brass sunbeams and flowering marble trellises. It marks the passage of perpetual blooming warmth, abundance, and coherent sunlight.',
+    echo: 'Light given freely without condition multiplies in all directions.',
+  },
+  {
+    id: 'gate-tigers',
+    title: 'Tigers Gate',
+    theme: 'Sound',
+    frequencyHz: 741,
+    chordRatios: [1, 1.25, 1.5, 2.25],
+    realm: 'surface',
+    position: [-38, 0, 0],
+    accentHex: '#e6724a',
+    isTablet: true,
+    insight:
+      'Tigers Gate crowns the western mountain pass with cinnabar stone and twin crouching stone tigers. Ancient martial adepts walked this threshold to cultivate unbroken inner stillness, grounded breath, and fearless strength.',
+    echo: 'True power rests not in turbulence, but in absolute grounded calm.',
+  },
   {
     id: 'quiet-hum',
     title: 'Proportion of Still Water',
