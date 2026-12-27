@@ -214,7 +214,7 @@ export default function App() {
       const reqId = ttsReqIdRef.current;
 
       const speakOnDevice = () => {
-        if (ttsReqIdRef.current !== reqId || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+        if (ttsReqIdRef.current !== reqId || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
         if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
         const utterance = new SpeechSynthesisUtterance(clean);
         utterance.lang = 'en-US';
@@ -1137,7 +1137,7 @@ export default function App() {
               <div className="pt-2 border-t border-white/15">
                 <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Four Mysterious Gates. Countless Questions.</div>
                 <p>
-                  The legendary <strong className="text-white">Sentinels Gate, Leviathans Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate</strong> form part of the wider mystery surrounding the world. The fourth gate's historical name remains unconfirmed. Their stories, passages and the lands associated with them invite further exploration.
+                  The legendary <strong className="text-white">Sentinels Gate, Leviathan Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate</strong> form part of the wider mystery surrounding the world. The fourth gate's historical name remains unconfirmed. Their stories, passages and the lands associated with them invite further exploration.
                 </p>
               </div>
 
