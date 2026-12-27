@@ -35,7 +35,7 @@ import {
   TimeTravelGuestDef,
   VoiceName,
 } from './game/data';
-import { EngineSnapshot, SanctuaryEngine } from './game/engine';
+import type { EngineSnapshot, SanctuaryEngine } from './game/engine';
 import mockupImgUrl from './assets/images/sanctuary_visual_mockup_1798321055043.jpg';
 
 const FREQUENCY_PRESETS = [
@@ -290,27 +290,39 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!mountRef.current) return;
-    const engine = new SanctuaryEngine(mountRef.current, {
-      onStateChange: (next) => {
-        setSnap(next);
-      },
-      onWebGLFallback: () => {
-        setWebglFailed(true);
-      },
-      onTimeMachineOpen: () => {
-        setJournalOpen(false);
-        setRealmsOpen(false);
-        setAudioMenuOpen(false);
-        setMockupOpen(false);
-        setTimeModalOpen(true);
-      },
-    });
-    engineRef.current = engine;
+    let disposed = false;
+    let engine: SanctuaryEngine | null = null;
+
+    import('./game/engine')
+      .then(({ SanctuaryEngine: LoadedSanctuaryEngine }) => {
+        if (disposed || !mountRef.current) return;
+        engine = new LoadedSanctuaryEngine(mountRef.current, {
+          onStateChange: (next) => {
+            setSnap(next);
+          },
+          onWebGLFallback: () => {
+            setWebglFailed(true);
+          },
+          onTimeMachineOpen: () => {
+            setJournalOpen(false);
+            setRealmsOpen(false);
+            setAudioMenuOpen(false);
+            setMockupOpen(false);
+            setTimeModalOpen(true);
+          },
+        });
+        engineRef.current = engine;
+      })
+      .catch((error) => {
+        console.error('Unable to load the 3D game engine:', error);
+        if (!disposed) setWebglFailed(true);
+      });
+
     return () => {
+      disposed = true;
       stopSpeaking();
-      engine.dispose();
-      engineRef.current = null;
+      engine?.dispose();
+      if (engineRef.current === engine) engineRef.current = null;
     };
   }, [stopSpeaking]);
 
