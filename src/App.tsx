@@ -7,6 +7,7 @@ import {
   Compass,
   ExternalLink,
   Eye,
+  EyeOff,
   Gem,
   Globe,
   Library,
@@ -35,8 +36,8 @@ import {
   TimeTravelGuestDef,
   VoiceName,
 } from './game/data';
-import type { EngineSnapshot, SanctuaryEngine } from './game/engine';
-import mockupImgUrl from './assets/images/sanctuary_visual_mockup_1798321055043.jpg';
+import { EngineSnapshot, SanctuaryEngine } from './game/engine';
+import mockupImgUrl from './assets/images/hero_sanctuary_vista_1798541883573.jpg';
 
 const FREQUENCY_PRESETS = [
   { hz: 396, label: '396 Hz · Grounding' },
@@ -84,43 +85,6 @@ interface ArchivedScroll {
   reflection: string;
 }
 
-function splitSpeechText(text: string, maxLength = 180): string[] {
-  const normalized = text.replace(/\\s+/g, ' ').trim();
-  if (!normalized) return [];
-  const sentences = normalized.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [normalized];
-  const chunks: string[] = [];
-  let current = '';
-  for (const sentence of sentences) {
-    const part = sentence.trim();
-    if (!part) continue;
-    if (part.length <= maxLength) {
-      if (current && (current.length + part.length + 1) > maxLength) {
-        chunks.push(current);
-        current = part;
-      } else {
-        current = current ? current + ' ' + part : part;
-      }
-      continue;
-    }
-    if (current) {
-      chunks.push(current);
-      current = '';
-    }
-    let fragment = '';
-    for (const word of part.split(/\\s+/)) {
-      if (fragment && fragment.length + word.length + 1 > maxLength) {
-        chunks.push(fragment);
-        fragment = word;
-      } else {
-        fragment = fragment ? fragment + ' ' + word : word;
-      }
-    }
-    if (fragment) current = fragment;
-  }
-  if (current) chunks.push(current);
-  return chunks;
-}
-
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SanctuaryEngine | null>(null);
@@ -135,7 +99,6 @@ export default function App() {
   const lastSpokenRef = useRef<{ text: string; voice: VoiceName; style: string } | null>(null);
 
   const [webglFailed, setWebglFailed] = useState(false);
-  const [engineReady, setEngineReady] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalTab, setJournalTab] = useState<JournalTab>('voices');
@@ -145,6 +108,7 @@ export default function App() {
   const [mockupOpen, setMockupOpen] = useState(false);
   const [prologueOpen, setPrologueOpen] = useState(false);
   const [finaleDismissed, setFinaleDismissed] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
 
   // Voice synthesis controls
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -234,9 +198,6 @@ export default function App() {
       }
       ttsAudioRef.current = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
     setSpeaking(false);
     engineRef.current?.setVoiceDucking(false);
   }, []);
@@ -250,72 +211,37 @@ export default function App() {
 
       stopSpeaking();
       const reqId = ttsReqIdRef.current;
-      const stillAllowed = () =>
-        ttsReqIdRef.current === reqId &&
-        (force || (voiceEnabledRef.current && !snapRef.current.muted));
-
-      setSpeaking(true);
-      engineRef.current?.setVoiceDucking(true);
-
-      const speakOnDevice = async () => {
-        if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
-        const chunks = splitSpeechText(clean, 180);
-        for (const chunk of chunks) {
-          if (!stillAllowed()) return;
-          await new Promise<void>((resolve) => {
-            const utterance = new SpeechSynthesisUtterance(chunk);
-            utterance.lang = 'en-US';
-            utterance.rate = 0.96;
-            const availableVoices = window.speechSynthesis.getVoices();
-            utterance.voice = availableVoices.find((candidate) => /^en(-|_)/i.test(candidate.lang)) || null;
-            let settled = false;
-            const finish = () => {
-              if (settled) return;
-              settled = true;
-              window.clearTimeout(safetyTimer);
-              resolve();
-            };
-            const safetyTimer = window.setTimeout(finish, Math.max(12000, chunk.length * 180));
-            utterance.onend = finish;
-            utterance.onerror = finish;
-            window.speechSynthesis.speak(utterance);
-          });
-        }
-      };
 
       try {
-        // Prefer the natural server-generated voice. The device engine is only a fallback.
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: clean, voice, style }),
         });
-        if (!stillAllowed()) return;
-        if (!res.ok) {
-          await speakOnDevice();
-          return;
-        }
+        if (!res.ok) return;
         const data = await res.json();
-        if (!stillAllowed()) return;
-        if (!data?.audioBase64) {
-          await speakOnDevice();
-          return;
-        }
+        if (ttsReqIdRef.current !== reqId || !data?.audioBase64) return;
+        if (!force && (!voiceEnabledRef.current || snapRef.current.muted)) return;
 
         const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
         ttsAudioRef.current = audio;
-        const played = await new Promise<boolean>((resolve) => {
-          audio.onended = () => resolve(true);
-          audio.onerror = () => resolve(false);
-          audio.play().then(() => undefined).catch(() => resolve(false));
-        });
-        if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-        if (!played && stillAllowed()) await speakOnDevice();
+        setSpeaking(true);
+        engineRef.current?.setVoiceDucking(true);
+
+        const cleanup = () => {
+          if (ttsAudioRef.current === audio) {
+            ttsAudioRef.current = null;
+          }
+          if (ttsReqIdRef.current === reqId) {
+            setSpeaking(false);
+            engineRef.current?.setVoiceDucking(false);
+          }
+        };
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
+        await audio.play().catch(cleanup);
       } catch {
-        if (stillAllowed()) await speakOnDevice();
-      } finally {
         if (ttsReqIdRef.current === reqId) {
-          ttsAudioRef.current = null;
           setSpeaking(false);
           engineRef.current?.setVoiceDucking(false);
         }
@@ -323,13 +249,6 @@ export default function App() {
     },
     [stopSpeaking]
   );
-
-  const prologueContentRef = useRef<HTMLDivElement | null>(null);
-  const readPrologueAloud = useCallback(() => {
-    const fullPrologue = prologueContentRef.current?.innerText?.trim();
-    if (!fullPrologue) return;
-    void speakResponse(fullPrologue, 'Fenrir', 'Warm, expressive, measured documentary narration with natural pauses', true);
-  }, [speakResponse]);
 
   useEffect(() => {
     const touchCapable =
@@ -339,49 +258,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let disposed = false;
-    let engine: SanctuaryEngine | null = null;
-
-    import('./game/engine')
-      .then(({ SanctuaryEngine: LoadedSanctuaryEngine }) => {
-        if (disposed || !mountRef.current) return;
-        engine = new LoadedSanctuaryEngine(mountRef.current, {
-          onStateChange: (next) => {
-            setSnap(next);
-          },
-          onWebGLFallback: () => {
-            setWebglFailed(true);
-          },
-          onTimeMachineOpen: () => {
-            setJournalOpen(false);
-            setRealmsOpen(false);
-            setAudioMenuOpen(false);
-            setMockupOpen(false);
-            setTimeModalOpen(true);
-          },
-        });
-        engineRef.current = engine;
-        setEngineReady(true);
-      })
-      .catch((error) => {
-        console.error('Unable to load the 3D game engine:', error);
-        if (!disposed) setWebglFailed(true);
-      });
-
+    if (!mountRef.current) return;
+    const engine = new SanctuaryEngine(mountRef.current, {
+      onStateChange: (next) => {
+        setSnap(next);
+      },
+      onWebGLFallback: () => {
+        setWebglFailed(true);
+      },
+      onTimeMachineOpen: () => {
+        setJournalOpen(false);
+        setRealmsOpen(false);
+        setAudioMenuOpen(false);
+        setMockupOpen(false);
+        setTimeModalOpen(true);
+      },
+    });
+    engineRef.current = engine;
     return () => {
-      disposed = true;
       stopSpeaking();
-      engine?.dispose();
-      if (engineRef.current === engine) engineRef.current = null;
+      engine.dispose();
+      engineRef.current = null;
     };
   }, [stopSpeaking]);
 
   // Keep engine pointer lock synced cleanly when React modal overlays open/close
   useEffect(() => {
     engineRef.current?.setUiOverlayOpen(
-      journalOpen || realmsOpen || timeModalOpen || audioMenuOpen || mockupOpen
+      journalOpen || realmsOpen || timeModalOpen || audioMenuOpen || mockupOpen || prologueOpen
     );
-  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen]);
+  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen]);
 
   // Stop voice cleanly if muted, voice disabled, or dialogue closed
   useEffect(() => {
@@ -757,45 +663,40 @@ export default function App() {
       const decoder = new TextDecoder();
       let accumulated = '';
       let citations: ChatCitation[] = [];
-      let pendingLine = '';
-
-      const processStreamLine = (line: string) => {
-        if (!line.startsWith('data:')) return;
-        let data: any;
-        try {
-          data = JSON.parse(line.slice(5).trim());
-        } catch {
-          return;
-        }
-        if (data.type === 'delta' && data.text) {
-          accumulated += data.text;
-          setChatByChar((prev) => {
-            const curr = prev[targetId] || [];
-            if (curr.length === 0) return prev;
-            const updated = [...curr];
-            updated[updated.length - 1] = {
-              ...updated[updated.length - 1],
-              text: accumulated,
-            };
-            return { ...prev, [targetId]: updated };
-          });
-        } else if (data.type === 'done') {
-          if (data.citations) citations = data.citations;
-          if (data.reply) accumulated = data.reply;
-        } else if (data.type === 'error') {
-          throw new Error(data.error || 'Conversation error');
-        }
-      };
 
       while (true) {
         const { value, done } = await reader.read();
-        pendingLine += decoder.decode(value || new Uint8Array(), { stream: !done });
-        const lines = pendingLine.split(/\r?\n/);
-        pendingLine = lines.pop() || '';
-        for (const line of lines) processStreamLine(line);
         if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split('\n');
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.type === 'delta' && data.text) {
+                accumulated += data.text;
+                setChatByChar((prev) => {
+                  const curr = prev[targetId] || [];
+                  if (curr.length === 0) return prev;
+                  const updated = [...curr];
+                  updated[updated.length - 1] = {
+                    ...updated[updated.length - 1],
+                    text: accumulated,
+                  };
+                  return { ...prev, [targetId]: updated };
+                });
+              } else if (data.type === 'done') {
+                if (data.citations) citations = data.citations;
+                if (data.reply) accumulated = data.reply;
+              } else if (data.type === 'error') {
+                throw new Error(data.error || 'Conversation error');
+              }
+            } catch {
+              // Ignore partial JSON chunks
+            }
+          }
+        }
       }
-      if (pendingLine.trim()) processStreamLine(pendingLine.trim());
 
       // Finalize message with citations
       setChatByChar((prev) => {
@@ -889,17 +790,23 @@ export default function App() {
         if (snap.activeCharacter || snap.activeTimeGuest) {
           setHandsFree((v) => !v);
         }
+      } else if (e.code === 'KeyH') {
+        setHudVisible((v) => !v);
       } else if (e.code === 'Escape') {
         if (journalOpen) setJournalOpen(false);
         if (realmsOpen) setRealmsOpen(false);
         if (timeModalOpen) setTimeModalOpen(false);
         if (audioMenuOpen) setAudioMenuOpen(false);
         if (mockupOpen) setMockupOpen(false);
+        if (prologueOpen) {
+          stopSpeaking();
+          setPrologueOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen]);
+  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen, stopSpeaking]);
 
   // Virtual Joystick handlers (touch / mobile)
   const updateJoystick = (clientX: number, clientY: number) => {
@@ -962,13 +869,15 @@ export default function App() {
       mockupOpen
   );
 
-  const surfaceControlBg = isDark
-    ? 'bg-[#0b121e]/95 text-white border-[#72dce8]/65 hover:bg-[#152236] hover:border-[#8ef0fa] shadow-[0_6px_24px_rgba(0,0,0,0.6)] font-semibold'
-    : 'bg-[#12161e]/94 text-white border-[#f2d28b]/70 hover:bg-[#1d2330] hover:border-[#f8e1a6] shadow-[0_6px_24px_rgba(0,0,0,0.55)] font-semibold';
-
-  const cardSurface = isDark
-    ? 'bg-[#0b111c]/96 border-[#72d9e4]/55 text-white shadow-[0_20px_50px_rgba(0,0,0,0.75)]'
-    : 'bg-[#11151d]/96 border-[#f0cf88]/60 text-white shadow-[0_20px_50px_rgba(0,0,0,0.72)]';
+  const dockSurface = isDark ? 'surface-dock-cyan' : 'surface-dock';
+  const cardSurface = isDark ? 'surface-obsidian-cyan text-[#edf4f8]' : 'surface-obsidian text-[#f4efe6]';
+  const accentText = isDark ? 'text-[#89e3ee]' : 'text-[#e8cf9b]';
+  const accentBorder = isDark ? 'border-[#89e3ee]/50' : 'border-[#e8cf9b]/50';
+  const activeNavBtn = isDark
+    ? 'text-[#89e3ee] bg-[#89e3ee]/10'
+    : 'text-[#e8cf9b] bg-[#e8cf9b]/10';
+  const iconBtnCls =
+    'inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-medium tracking-[0.06em] uppercase text-white/82 hover:text-white hover:bg-white/6 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40';
 
   const activeDialogueId = snap.activeCharacter?.id || snap.activeTimeGuest?.id || null;
   const activeMessages = activeDialogueId ? chatByChar[activeDialogueId] || [] : [];
@@ -1003,84 +912,6 @@ export default function App() {
         aria-label="Interactive 3D sanctuary viewport"
       />
 
-      {/* Branded startup loading screen using the real app icon */}
-      {!engineReady && (
-        <div
-          className="absolute inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden px-5 text-center"
-          role="status"
-          aria-live="polite"
-          aria-label="Loading Little Known Big Reality"
-          style={{
-            background: 'radial-gradient(ellipse at 50% 38%, #27364a 0%, #111b2a 48%, #050911 100%)',
-          }}
-        >
-          <video
-            className="absolute inset-0 h-full w-full object-cover"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            aria-hidden="true"
-            poster={`${import.meta.env.BASE_URL}favicon.ico`}
-          >
-            <source src={`${import.meta.env.BASE_URL}assets/aistudio/00576f92-fc49-4dcd-bdfc-f51f7ddf585a_a2ff5806.mp4`} type="video/mp4" />
-          </video>
-          <div className="absolute inset-0 pointer-events-none" style={{
-            background: 'linear-gradient(180deg, rgba(3,8,15,.58) 0%, rgba(5,10,18,.42) 38%, rgba(3,7,13,.82) 100%)',
-          }} />
-          <div className="absolute inset-0 pointer-events-none" style={{
-            background: 'radial-gradient(ellipse at 50% 42%, rgba(8,18,30,.08) 0%, rgba(3,7,13,.48) 78%)',
-          }} />
-          <div className="absolute inset-0 pointer-events-none opacity-25" style={{
-            backgroundImage: 'linear-gradient(rgba(244,219,164,0.075) 1px, transparent 1px), linear-gradient(90deg, rgba(244,219,164,0.075) 1px, transparent 1px)',
-            backgroundSize: '54px 54px',
-            maskImage: 'radial-gradient(ellipse at center, black 0%, transparent 76%)',
-          }} />
-          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d9bd83]/70 to-transparent" />
-          <div className="relative z-10 flex w-full max-w-xl flex-col items-center animate-veil-in">
-            <div className="relative mb-8 flex items-center justify-center">
-              <div className="absolute h-64 w-64 rounded-full border border-[#d9bd83]/15 animate-[logoOrbit_12s_linear_infinite]" />
-              <div className="absolute h-56 w-56 rounded-full border border-[#8ddbe5]/20 animate-[logoOrbit_18s_linear_infinite_reverse]" />
-              <div className="absolute h-48 w-48 rounded-full bg-[#8ddbe5]/10 blur-3xl animate-pulse" />
-              <div className="relative h-44 w-44 overflow-hidden rounded-[2rem] border border-[#e8d3a5]/60 bg-[#080d16] p-2 shadow-[0_0_28px_rgba(141,219,229,0.22),0_0_85px_rgba(212,174,105,0.18)] sm:h-52 sm:w-52">
-                <img
-                  src={`${import.meta.env.BASE_URL}favicon.ico`}
-                  alt="Little Known Big Reality app icon"
-                  className="h-full w-full rounded-[1.5rem] object-contain"
-                  style={{ animation: 'iconFloat 4.8s ease-in-out infinite', filter: 'drop-shadow(0 8px 22px rgba(0,0,0,.55))' }}
-                />
-                <div className="pointer-events-none absolute inset-2 rounded-[1.5rem] border border-white/15" />
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 rounded-t-[1.5rem] bg-gradient-to-b from-white/15 to-transparent" />
-              </div>
-            </div>
-            <div className="mb-3 flex items-center gap-3 text-[9px] font-bold uppercase tracking-[0.42em] text-[#d9bd83] sm:text-[10px]">
-              <span className="h-px w-8 bg-[#d9bd83]/60" />
-              The world is waiting
-              <span className="h-px w-8 bg-[#d9bd83]/60" />
-            </div>
-            <h1 className="max-w-3xl font-display text-3xl font-black leading-[1.08] tracking-[0.075em] text-[#fff9ed] sm:text-5xl"
-              style={{ textShadow: '0 3px 24px rgba(0,0,0,.95), 0 0 28px rgba(141,219,229,.16)' }}>
-              LITTLE KNOWN<br /><span className="text-[#e7c98f]">BIG REALITY</span>
-            </h1>
-            <p className="mt-4 max-w-sm font-body text-[10px] font-medium uppercase leading-relaxed tracking-[0.25em] text-[#c4d4df] sm:text-xs">
-              Explore the hidden. Question the known.
-            </p>
-            <div className="mt-11 h-[3px] w-52 overflow-hidden rounded-full bg-white/10 shadow-[0_0_18px_rgba(141,219,229,.12)]">
-              <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-[#f4dba4] to-[#8ddbe5]"
-                style={{ animation: 'loadingSweep 1.8s cubic-bezier(.4,0,.2,1) infinite' }} />
-            </div>
-            <p className="mt-5 font-body text-[9px] font-bold uppercase tracking-[0.34em] text-[#e4c88f]/85 sm:text-[10px]">
-              Opening the gates · Preparing your experience
-            </p>
-          </div>
-          <style>{`@keyframes loadingSweep { 0% { transform: translateX(-120%); } 100% { transform: translateX(270%); } }
-            @keyframes iconFloat { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-7px) scale(1.025); } }
-            @keyframes logoOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-            @media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none !important; } }`}</style>
-        </div>
-      )}
-
       {/* Subtle Center Aim Reticle while Pointer Locked */}
       {snap.mode === 'playing' && !showOverlayCard && snap.pointerLocked && (
         <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
@@ -1102,62 +933,89 @@ export default function App() {
 
       {/* TITLE SCREEN OVERLAY */}
       {snap.mode === 'title' && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-between py-14 px-6 pointer-events-none">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-between py-12 sm:py-16 px-6 pointer-events-none">
+          {/* Subtle atmospheric edge gradients so display typography reads effortlessly over golden-hour WebGL */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-64"
+            style={{
+              background: 'linear-gradient(180deg, rgba(6,10,18,0.56) 0%, rgba(6,10,18,0.22) 55%, rgba(6,10,18,0) 100%)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-64"
+            style={{
+              background: 'linear-gradient(0deg, rgba(6,10,18,0.68) 0%, rgba(6,10,18,0.26) 52%, rgba(6,10,18,0) 100%)',
+            }}
+          />
 
-          <div className="relative z-10 flex flex-col items-center text-center mt-8 sm:mt-14 animate-veil-in">
+          <div className="relative z-10 flex flex-col items-center text-center mt-6 sm:mt-10 animate-veil-in">
             <svg
-              width="44"
-              height="28"
-              viewBox="0 0 44 28"
+              width="48"
+              height="26"
+              viewBox="0 0 48 26"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              className="mb-5 opacity-90"
+              className="mb-5 opacity-85"
               aria-hidden="true"
             >
-              <circle cx="17" cy="14" r="10.5" stroke="#f4dba4" strokeWidth="1.2" />
-              <circle cx="27" cy="14" r="10.5" stroke="#f4dba4" strokeWidth="1.2" />
-              <circle cx="22" cy="14" r="1.8" fill="#f7e7be" />
+              <circle cx="18" cy="13" r="10.25" stroke="#e8cf9b" strokeWidth="1" />
+              <circle cx="30" cy="13" r="10.25" stroke="#e8cf9b" strokeWidth="1" />
+              <circle cx="24" cy="13" r="1.4" fill="#f3e1b9" />
             </svg>
 
             <h1
-              className="font-display text-white font-bold tracking-[0.06em] leading-[1.08]"
+              className="font-display text-[#faf6ee] font-medium tracking-[0.04em] leading-[1.03] text-shadow-cinema"
               style={{
-                fontSize: 'clamp(2.5rem, 6vw, 4.6rem)',
-                textShadow: '0 4px 18px rgba(0,0,0,0.85), 0 1px 4px rgba(0,0,0,0.9)',
+                fontSize: 'clamp(2.75rem, 6.8vw, 5.4rem)',
                 textWrap: 'balance',
               }}
             >
               Little Known Big Reality
             </h1>
+
+            <div className="w-16 h-px bg-[#e8cf9b]/60 my-5" aria-hidden="true" />
+
+            <p className="font-display italic text-lg sm:text-xl text-[#efe6d4]/90 tracking-[0.03em] text-shadow-cinema">
+              Explore the hidden. Question the known.
+            </p>
           </div>
 
-          <div className="relative z-10 flex flex-wrap items-center justify-center gap-3.5 mb-4 sm:mb-8 pointer-events-auto animate-gentle-in">
+          <div className="relative z-10 flex flex-col items-center gap-5 mb-2 sm:mb-6 pointer-events-auto animate-gentle-in">
             <button
               type="button"
               onClick={() => engineRef.current?.startExperience()}
-              className="px-11 py-4 rounded-full border-2 border-[#f4d48c] bg-[#10151e]/94 text-white font-body text-sm font-bold tracking-[0.18em] uppercase shadow-[0_10px_30px_rgba(0,0,0,0.65)] transition-all duration-150 hover:bg-[#f2d48c] hover:text-[#12161e] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f5dfa8] cursor-pointer whitespace-nowrap"
+              className="px-14 py-3.5 rounded-md border border-[#e8cf9b]/75 bg-[#0c0f15]/82 text-[#faf6ee] font-body text-[12px] font-medium tracking-[0.26em] uppercase shadow-[0_14px_40px_rgba(0,0,0,0.55)] transition-all duration-200 hover:bg-[#e8cf9b] hover:text-[#0d1016] hover:border-[#f3e1b9] focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
             >
               Step In
             </button>
-            <button
-              type="button"
-              onClick={() => setMockupOpen(true)}
-              className="inline-flex items-center gap-2 px-6 py-4 rounded-full border border-white/45 bg-[#10151e]/85 text-white/95 font-body text-xs font-bold tracking-[0.14em] uppercase shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-all duration-150 hover:bg-white/16 hover:border-[#f4d48c] cursor-pointer whitespace-nowrap"
-            >
-              <Eye className="w-4 h-4 text-[#f4d48c]" />
-              <span>Concept Mockup</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPrologueOpen(true);
-                window.setTimeout(readPrologueAloud, 80);
-              }}
-              className="inline-flex items-center gap-2 px-6 py-4 rounded-full border border-[#f4d48c]/75 bg-[#10151e]/85 text-[#f4d48c] font-body text-xs font-bold tracking-[0.14em] uppercase shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-all duration-150 hover:bg-[#f4d48c]/20 cursor-pointer whitespace-nowrap"
-            >
-              <BookOpen className="w-4 h-4 text-[#f4d48c]" />
-              <span>Prologue & Wisdom</span>
-            </button>
+
+            <div className="flex items-center gap-7 text-[11px] font-medium tracking-[0.2em] uppercase text-[#e6dfd2]/82">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrologueOpen(true);
+                  void speakResponse(
+                    'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
+                    'Fenrir',
+                    'deep wise cinematic narration',
+                    true
+                  );
+                }}
+                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
+              >
+                Prologue
+              </button>
+              <span aria-hidden="true" className="w-px h-3 bg-white/25" />
+              <button
+                type="button"
+                onClick={() => setMockupOpen(true)}
+                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
+              >
+                Vision Concept
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1165,39 +1023,44 @@ export default function App() {
       {/* PROLOGUE & WISDOM MODAL */}
       {prologueOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 sm:p-8"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080c]/82 p-4 sm:p-8"
           onClick={() => {
             stopSpeaking();
             setPrologueOpen(false);
           }}
         >
           <div
-            className="relative max-w-2xl w-full max-h-[82vh] overflow-y-auto rounded-3xl border border-[#f4d48c]/65 bg-[#0e131c] p-6 sm:p-8 text-[#e2e8f0] shadow-2xl animate-gentle-in"
+            className="surface-obsidian relative max-w-2xl w-full max-h-[82vh] overflow-y-auto rounded-xl p-7 sm:p-10 text-[#e9e3d7] animate-gentle-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-4 mb-5 border-b border-white/20">
+            <div className="flex items-start justify-between gap-4 pb-5 mb-6 border-b border-white/10">
               <div>
-                <div className="text-[11px] font-bold tracking-[0.15em] uppercase text-[#f4d48c] mb-1">
-                  Explore The Hidden · Question The Known
+                <div className="font-mono-tech text-[10px] tracking-[0.22em] uppercase text-[#e8cf9b]/85 mb-2">
+                  Prologue · Narrated Reflection
                 </div>
-                <div className="font-display text-xl sm:text-2xl font-bold text-white tracking-wide">
+                <h2 className="font-display text-3xl sm:text-4xl font-medium text-[#faf6ee] tracking-[0.02em] leading-tight">
                   Little Known Big Reality
-                </div>
+                </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     if (speaking) {
                       stopSpeaking();
                     } else {
-                      readPrologueAloud();
+                      void speakResponse(
+                        'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
+                        'Fenrir',
+                        'deep wise cinematic narration',
+                        true
+                      );
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#f4d48c]/50 bg-[#f4d48c]/15 text-[#f4d48c] text-xs font-bold hover:bg-[#f4d48c]/30 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#e8cf9b]/40 bg-[#e8cf9b]/8 text-[#e8cf9b] text-[11px] font-medium tracking-[0.08em] uppercase hover:bg-[#e8cf9b]/18 transition-colors cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{speaking ? 'Stop Voice' : 'Listen'}</span>
+                  {speaking ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  <span>{speaking ? 'Stop' : 'Listen'}</span>
                 </button>
                 <button
                   type="button"
@@ -1205,7 +1068,7 @@ export default function App() {
                     stopSpeaking();
                     setPrologueOpen(false);
                   }}
-                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/12 cursor-pointer"
+                  className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                   aria-label="Close prologue"
                 >
                   <X className="w-5 h-5" />
@@ -1213,85 +1076,118 @@ export default function App() {
               </div>
             </div>
 
-            <div ref={prologueContentRef} className="space-y-4 text-xs sm:text-sm leading-relaxed text-[#dbe4ee] font-body">
-              <p className="font-display text-sm sm:text-base font-bold text-[#f7dca0] tracking-wide">
+            <div className="space-y-4 text-[14px] leading-[1.75] text-[#d6d1c6] font-body font-light">
+              <p className="font-display italic text-xl text-[#f0d9a8] leading-snug">
                 Explore the hidden. Question the known. Discover the unexpected.
               </p>
+              <p>What if the world held more secrets than anyone ever thought to look for?</p>
               <p>
-                What if the world held more secrets than anyone ever thought to look for?
+                Welcome to <strong className="text-[#faf6ee] font-medium">Little Known Big Reality</strong> — an
+                extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination
+                come together.
               </p>
               <p>
-                Welcome to <strong className="text-white">Little Known Big Reality</strong> — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.
+                This isn&apos;t just a journey through beautiful landscapes. It&apos;s an invitation to investigate the
+                mysteries of existence, explore forgotten places, encounter fascinating minds and discover ideas that
+                challenge familiar ways of thinking.
               </p>
               <p>
-                This isn't just a journey through beautiful landscapes. It's an invitation to investigate the mysteries of existence, explore forgotten places, encounter fascinating minds and discover ideas that challenge familiar ways of thinking.
+                Your journey begins in the Surface Sanctuary: a breathtaking limestone courtyard surrounded by an
+                extraordinary landscape. But beneath this seemingly peaceful place lies something remarkable. A hidden
+                sanctuary. A different layer of reality. A world waiting to be discovered.
               </p>
               <p>
-                Your journey begins in the Surface Sanctuary: a breathtaking limestone courtyard surrounded by an extraordinary landscape. But beneath this seemingly peaceful place lies something remarkable. A hidden sanctuary. A different layer of reality. A world waiting to be discovered.
+                Venture beneath the veil and explore a collection of distinctive realms, including{' '}
+                <strong className="text-[#e8cf9b] font-medium">
+                  Atlantis, Tartaria, Lemuria, Shaolin, Antiquity
+                </strong>{' '}
+                and the lands beyond the ice.
               </p>
               <p>
-                Venture beneath the veil and explore a collection of distinctive realms, including <strong className="text-[#f4d48c]">Atlantis, Tartaria, Lemuria, Shaolin, Antiquity</strong> and the lands beyond the ice.
-              </p>
-              <p>
-                Discover magnificent architecture, forgotten libraries, ancient inscriptions, mysterious artifacts, hidden chambers and extraordinary environments. Search for discoveries scattered throughout the world. Uncover historical records, explore ancient knowledge and investigate the stories connected to each place.
+                Discover magnificent architecture, forgotten libraries, ancient inscriptions, mysterious artifacts, hidden
+                chambers and extraordinary environments. Search for discoveries scattered throughout the world. Uncover
+                historical records, explore ancient knowledge and investigate the stories connected to each place.
               </p>
 
-              <div className="pt-2 border-t border-white/15">
-                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Meet the Minds Behind the Mysteries</div>
+              <div className="pt-4 border-t border-white/10">
+                <div className="font-display text-lg font-medium text-[#f0d9a8] mb-1">
+                  Meet the Minds Behind the Mysteries
+                </div>
                 <p>
-                  Encounter fascinating historical figures, thinkers, explorers, inventors, sages and other intriguing characters. Engage in conversations, ask questions, exchange ideas and explore different perspectives through interactive AI-powered dialogue.
+                  Encounter fascinating historical figures, thinkers, explorers, inventors, sages and other intriguing
+                  characters. Engage in conversations, ask questions, exchange ideas and explore different perspectives
+                  through interactive AI-powered dialogue.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-white/15">
-                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Enter the Libraries of Forgotten Knowledge</div>
+              <div className="pt-4 border-t border-white/10">
+                <div className="font-display text-lg font-medium text-[#f0d9a8] mb-1">
+                  Enter the Libraries of Forgotten Knowledge
+                </div>
                 <p>
-                  Explore remarkable archives filled with subjects including ancient civilizations, sound, frequencies, geometry, history, cymatics and the mysterious concept of Aether. Discover interactive records, uncover artifacts and collect knowledge as you travel.
+                  Explore remarkable archives filled with subjects including ancient civilizations, sound, frequencies,
+                  geometry, history, cymatics and the mysterious concept of Aether. Discover interactive records,
+                  uncover artifacts and collect knowledge as you travel.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-white/15">
-                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Experiment. Discover. Experience.</div>
+              <div className="pt-4 border-t border-white/10">
+                <div className="font-display text-lg font-medium text-[#f0d9a8] mb-1">
+                  Experiment. Discover. Experience.
+                </div>
                 <p>
-                  Interact with unusual technological stations, explore harmonic frequencies, investigate sound and resonance, and experiment with remarkable mechanisms scattered throughout the realms.
+                  Interact with unusual technological stations, explore harmonic frequencies, investigate sound and
+                  resonance, and experiment with remarkable mechanisms scattered throughout the realms.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-white/15">
-                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Travel Through Time</div>
+              <div className="pt-4 border-t border-white/10">
+                <div className="font-display text-lg font-medium text-[#f0d9a8] mb-1">Travel Through Time</div>
                 <p>
-                  Step into the Time Machine and explore different historical periods. Encounter notable figures and investigate how different eras, discoveries and ideas connect.
+                  Step into the Time Machine and explore different historical periods. Encounter notable figures and
+                  investigate how different eras, discoveries and ideas connect.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-white/15">
-                <div className="font-display text-sm font-bold text-[#f4d48c] mb-1">Four Mysterious Gates. Countless Questions.</div>
+              <div className="pt-4 border-t border-white/10">
+                <div className="font-display text-lg font-medium text-[#f0d9a8] mb-1">
+                  Four Mysterious Gates. Countless Questions.
+                </div>
                 <p>
-                  The legendary <strong className="text-white">Sentinels Gate, Leviathan Gate, Summers Gate</strong> and <strong className="text-white">the Fourth Gate</strong> form part of the wider mystery surrounding the world. The fourth gate's historical name remains unconfirmed. Their stories, passages and the lands associated with them invite further exploration.
+                  The legendary{' '}
+                  <strong className="text-[#faf6ee] font-medium">
+                    Sentinels Gate, Leviathans Gate, Summers Gate
+                  </strong>{' '}
+                  and <strong className="text-[#faf6ee] font-medium">Tigers Gate</strong> form part of the wider
+                  mystery surrounding the world. Their stories, passages and the lands associated with them invite
+                  further exploration.
                 </p>
               </div>
 
-              <p className="pt-2 text-white/90">
-                Every location has something to reveal. Every artifact has a story. Every conversation can open another line of thought.
+              <p className="pt-2 text-[#e9e3d7]">
+                Every location has something to reveal. Every artifact has a story. Every conversation can open another
+                line of thought.
               </p>
-              <p className="text-white/90">
-                There is no need to rush. Look closer. Ask questions. Follow your curiosity. Discover things you might otherwise never have encountered.
+              <p className="text-[#e9e3d7]">
+                There is no need to rush. Look closer. Ask questions. Follow your curiosity. Discover things you might
+                otherwise never have encountered.
               </p>
-              <p className="text-white/90">
-                This is a world designed for people who love exploring, learning, questioning, imagining and thinking beyond the familiar.
+              <p className="text-[#e9e3d7]">
+                This is a world designed for people who love exploring, learning, questioning, imagining and thinking
+                beyond the familiar.
               </p>
 
-              <div className="pt-3 border-t border-[#f4d48c]/30 text-center">
-                <div className="font-display text-base font-bold text-[#f4d48c] tracking-wide mb-1">
+              <div className="pt-6 mt-2 border-t border-[#e8cf9b]/25 text-center">
+                <div className="font-display text-xl font-medium text-[#e8cf9b] tracking-[0.04em] mb-1">
                   Little Known Big Reality
                 </div>
-                <p className="text-xs italic text-[#cbd5e1]">
+                <p className="font-display italic text-base text-[#cbc5b8]">
                   The greatest discovery might not be what you find. It might be what you begin to question.
                 </p>
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-white/20 flex justify-end">
+            <div className="mt-7 pt-5 border-t border-white/10 flex justify-end">
               <button
                 type="button"
                 onClick={() => {
@@ -1299,7 +1195,7 @@ export default function App() {
                   setPrologueOpen(false);
                   engineRef.current?.startExperience();
                 }}
-                className="px-6 py-2.5 rounded-full border border-[#f4d48c] bg-[#f4d48c] text-[#11151d] text-xs font-bold uppercase tracking-[0.1em] hover:bg-[#ffe7aa] cursor-pointer"
+                className="px-7 py-2.5 rounded-md border border-[#e8cf9b] bg-[#e8cf9b] text-[#0d1016] text-[11px] font-medium uppercase tracking-[0.18em] hover:bg-[#f4e2bc] transition-colors cursor-pointer"
               >
                 Step Into Sanctuary
               </button>
@@ -1308,25 +1204,30 @@ export default function App() {
         </div>
       )}
 
-      {/* CONCEPT MOCKUP LIGHTBOX */}
+      {/* VISION CONCEPT LIGHTBOX */}
       {mockupOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 sm:p-8"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080c]/86 p-4 sm:p-8"
           onClick={() => setMockupOpen(false)}
         >
           <div
-            className="relative max-w-4xl w-full rounded-2xl border border-[#f4d48c]/65 bg-[#0e131c] p-3 sm:p-4 shadow-2xl animate-gentle-in"
+            className="surface-obsidian relative max-w-5xl w-full rounded-xl p-3 sm:p-4 animate-gentle-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-4 pb-2.5 px-1">
-              <div className="font-display text-lg sm:text-xl font-bold text-[#f4d48c] tracking-wide">
-                Sanctuary Vision Concept
+            <div className="flex items-center justify-between gap-4 pb-3 px-1">
+              <div>
+                <div className="font-mono-tech text-[10px] uppercase tracking-[0.22em] text-[#e8cf9b]/80">
+                  Art Direction
+                </div>
+                <div className="font-display text-2xl font-medium text-[#faf6ee] tracking-[0.02em]">
+                  Sanctuary Vision Concept
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMockupOpen(false)}
-                className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/12 cursor-pointer"
-                aria-label="Close mockup"
+                className="p-1.5 rounded-md text-white/70 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                aria-label="Close vision concept"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1334,7 +1235,7 @@ export default function App() {
             <img
               src={mockupImgUrl}
               alt="Little Known Big Reality sanctuary visual concept"
-              className="w-full h-auto max-h-[75vh] object-contain rounded-xl"
+              className="w-full h-auto max-h-[75vh] object-contain rounded-lg"
             />
           </div>
         </div>
@@ -1344,290 +1245,335 @@ export default function App() {
       {snap.mode === 'playing' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
           {/* Top Bar */}
-          <div className="flex items-start justify-between gap-4">
-            <div
-              className="font-body text-xs sm:text-sm font-semibold tracking-[0.04em] flex flex-wrap items-center gap-2.5 px-4 py-2 rounded-full bg-[#0e131c]/90 border border-[#f2d28b]/45 text-white shadow-[0_4px_20px_rgba(0,0,0,0.5)]"
-            >
-              <span className="font-display text-sm sm:text-base tracking-[0.05em] font-bold text-[#f7dca0]">
-                {realmMeta.name}
-              </span>
-              <span aria-hidden="true" className="text-white/50">
-                ·
-              </span>
-              <span className="tabular-nums text-white" title="Resonant records">
-                {recordCount}/{TOTAL_RECORDS} Records
-              </span>
-              <span aria-hidden="true" className="text-white/50 hidden sm:inline">
-                ·
-              </span>
-              <span className="tabular-nums text-white hidden sm:inline" title="Murals & hidden treasures">
-                {artifactCount}/{TOTAL_ARTIFACTS} Treasures
-              </span>
-              <span aria-hidden="true" className="text-white/50 hidden md:inline">
-                ·
-              </span>
-              <span className="tabular-nums text-white hidden md:inline" title="Voices met">
-                {metCount}/{TOTAL_VOICES} Voices
-              </span>
+          {!hudVisible ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setHudVisible(true)}
+                className={`pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-[10px] font-mono-tech uppercase tracking-[0.14em] text-white/75 hover:text-white transition-colors cursor-pointer ${dockSurface}`}
+                title="Show HUD (H)"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>HUD · H</span>
+              </button>
             </div>
-
-            <div className="pointer-events-auto relative flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  engineRef.current?.closeOverlay();
-                  setJournalOpen(false);
-                  setRealmsOpen(false);
-                  setAudioMenuOpen(false);
-                  setTimeModalOpen((v) => !v);
-                }}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap ${surfaceControlBg}`}
-                title="Open Chronos Time Machine (T)"
-              >
-                <Clock className="w-3.5 h-3.5 text-[#f4d48c]" />
-                <span className="hidden sm:inline">Time Gate</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  engineRef.current?.closeOverlay();
-                  setJournalOpen(false);
-                  setTimeModalOpen(false);
-                  setAudioMenuOpen(false);
-                  setRealmsOpen((v) => !v);
-                }}
-                disabled={snap.transitioning}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${surfaceControlBg}`}
-                title="Travel between realms (R)"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Realms</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const nextMode =
-                    snap.cameraMode === 'first-person'
-                      ? 'cinematic'
-                      : snap.cameraMode === 'cinematic'
-                        ? 'overview'
-                        : 'first-person';
-                  engineRef.current?.setCameraMode(nextMode);
-                }}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap ${surfaceControlBg}`}
-                title="Switch Camera View (First Person / Cinematic TPV / Overview)"
-              >
-                <Eye className="w-3.5 h-3.5 text-[#f4d48c]" />
-                <span className="hidden sm:inline">
-                  {snap.cameraMode === 'first-person'
-                    ? '1st Person'
-                    : snap.cameraMode === 'cinematic'
-                      ? 'Cinematic TPV'
-                      : 'Overview'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  engineRef.current?.closeOverlay();
-                  setRealmsOpen(false);
-                  setTimeModalOpen(false);
-                  setAudioMenuOpen(false);
-                  setJournalOpen((v) => {
-                    const next = !v;
-                    if (next) engineRef.current?.playBookOpen();
-                    return next;
-                  });
-                }}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap ${surfaceControlBg}`}
-                title="Open Akashic Journal (J)"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Journal</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setRealmsOpen(false);
-                  setJournalOpen(false);
-                  setTimeModalOpen(false);
-                  setAudioMenuOpen((v) => !v);
-                }}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap tabular-nums ${surfaceControlBg}`}
-                title="Audio Studio & Frequency Tuning"
-              >
-                <Sliders className="w-3.5 h-3.5 text-[#f4d48c]" />
-                <span className="hidden md:inline">{snap.musicFrequency} Hz</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => engineRef.current?.toggleMute()}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs tracking-[0.05em] transition-colors cursor-pointer whitespace-nowrap ${surfaceControlBg}`}
-                aria-label={snap.muted ? 'Unmute audio' : 'Mute audio'}
-                title={snap.muted ? 'Unmute (M)' : 'Mute (M)'}
-              >
-                {snap.muted ? <VolumeX className="w-4 h-4 text-[#fca5a5]" /> : <Volume2 className="w-4 h-4 text-[#f4d48c]" />}
-                <span className="hidden lg:inline">{snap.muted ? 'Muted' : 'Sound ON'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  stopSpeaking();
-                  setJournalOpen(false);
-                  setRealmsOpen(false);
-                  setTimeModalOpen(false);
-                  setAudioMenuOpen(false);
-                  setFinaleDismissed(false);
-                  engineRef.current?.resetToTitle();
-                }}
-                className={`p-2 rounded-full border transition-colors cursor-pointer ${surfaceControlBg}`}
-                aria-label="Return to title screen"
-                title="Return to title"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-
-              {/* Audio Studio Tuner Popover */}
-              {audioMenuOpen && (
-                <div
-                  className={`absolute right-0 top-12 w-80 rounded-2xl border p-4 shadow-2xl animate-gentle-in z-40 ${cardSurface}`}
-                >
-                  <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-white/18">
-                    <div>
-                      <div className="text-[11px] font-bold tracking-[0.12em] uppercase text-[#f4d48c]">
-                        Harmonic Soundscape
-                      </div>
-                      <div className="font-display text-lg font-bold text-white">Audio & Frequency Tuner</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setAudioMenuOpen(false)}
-                      className="p-1 rounded-full text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
-                      aria-label="Close audio tuner"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="mb-3.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#cbd5e1] mb-2">
-                      Music Tuning Reference
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {FREQUENCY_PRESETS.map((preset) => {
-                        const active = snap.musicFrequency === preset.hz;
-                        return (
-                          <button
-                            key={preset.hz}
-                            type="button"
-                            onClick={() => engineRef.current?.setMusicFrequency(preset.hz)}
-                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-                              active
-                                ? 'border-[#f4d48c] bg-[#f4d48c] text-[#11151d]'
-                                : 'border-white/22 bg-white/6 text-white hover:bg-white/14'
-                            }`}
-                            title={preset.label}
-                          >
-                            {preset.hz} Hz
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 mb-3.5">
-                    <label className="block">
-                      <div className="flex justify-between text-xs font-semibold text-[#e2e8f0] mb-1">
-                        <span>Ambient Music</span>
-                        <span className="tabular-nums text-[#f4d48c]">{Math.round(snap.musicVolume * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(snap.musicVolume * 100)}
-                        onChange={(e) =>
-                          engineRef.current?.setAudioVolumes(Number(e.target.value) / 100, snap.sfxVolume)
-                        }
-                        className="w-full accent-[#f4d48c] cursor-pointer"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="flex justify-between text-xs font-semibold text-[#e2e8f0] mb-1">
-                        <span>Nature & World SFX</span>
-                        <span className="tabular-nums text-[#f4d48c]">{Math.round(snap.sfxVolume * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(snap.sfxVolume * 100)}
-                        onChange={(e) =>
-                          engineRef.current?.setAudioVolumes(snap.musicVolume, Number(e.target.value) / 100)
-                        }
-                        className="w-full accent-[#f4d48c] cursor-pointer"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-white/18">
-                    <span className="text-xs font-semibold text-[#e2e8f0]">Auto-Speak Character Voices</span>
-                    <button
-                      type="button"
-                      onClick={() => setVoiceEnabled((v) => !v)}
-                      className={`px-3 py-1 rounded-full border text-xs font-bold transition-colors cursor-pointer ${
-                        voiceEnabled
-                          ? 'border-[#f4d48c] bg-[#f4d48c]/20 text-[#f4d48c]'
-                          : 'border-white/25 bg-white/6 text-white/75'
-                      }`}
-                    >
-                      {voiceEnabled ? 'Voice ON' : 'Voice OFF'}
-                    </button>
-                  </div>
+          ) : (
+            <div className="flex items-start justify-between gap-4">
+              {/* Unboxed Editorial Realm Header */}
+              <div className="select-none text-shadow-cinema">
+                <div className="font-display text-2xl sm:text-[26px] font-medium tracking-[0.04em] leading-none text-[#faf6ee]">
+                  {realmMeta.name}
                 </div>
-              )}
+                <div className="mt-1.5 font-mono-tech text-[10px] sm:text-[11px] tracking-[0.1em] uppercase text-white/78 flex flex-wrap items-center gap-2">
+                  <span title="Resonant records">
+                    {recordCount}/{TOTAL_RECORDS} Records
+                  </span>
+                  <span aria-hidden="true" className="opacity-40">
+                    ·
+                  </span>
+                  <span title="Murals & hidden treasures" className="hidden sm:inline">
+                    {artifactCount}/{TOTAL_ARTIFACTS} Treasures
+                  </span>
+                  <span aria-hidden="true" className="opacity-40 hidden md:inline">
+                    ·
+                  </span>
+                  <span title="Voices met" className="hidden md:inline">
+                    {metCount}/{TOTAL_VOICES} Voices
+                  </span>
+                </div>
+              </div>
+
+              {/* Unified Smoked Obsidian Dock */}
+              <div className="pointer-events-auto relative shrink-0">
+                <div className={`flex items-center rounded-lg overflow-hidden ${dockSurface}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.closeOverlay();
+                      setJournalOpen(false);
+                      setRealmsOpen(false);
+                      setAudioMenuOpen(false);
+                      setTimeModalOpen((v) => !v);
+                    }}
+                    className={`${iconBtnCls} ${timeModalOpen ? activeNavBtn : ''}`}
+                    title="Open Chronos Time Machine (T)"
+                  >
+                    <Clock className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span className="hidden sm:inline">Time Gate</span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.closeOverlay();
+                      setJournalOpen(false);
+                      setTimeModalOpen(false);
+                      setAudioMenuOpen(false);
+                      setRealmsOpen((v) => !v);
+                    }}
+                    disabled={snap.transitioning}
+                    className={`${iconBtnCls} ${realmsOpen ? activeNavBtn : ''}`}
+                    title="Travel between realms (R)"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Realms</span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMode =
+                        snap.cameraMode === 'first-person'
+                          ? 'cinematic'
+                          : snap.cameraMode === 'cinematic'
+                            ? 'overview'
+                            : 'first-person';
+                      engineRef.current?.setCameraMode(nextMode);
+                    }}
+                    className={iconBtnCls}
+                    title="Switch Camera View (First Person / Cinematic TPV / Overview)"
+                  >
+                    <Eye className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span className="hidden sm:inline">
+                      {snap.cameraMode === 'first-person'
+                        ? '1st'
+                        : snap.cameraMode === 'cinematic'
+                          ? 'TPV'
+                          : 'Overview'}
+                    </span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.closeOverlay();
+                      setRealmsOpen(false);
+                      setTimeModalOpen(false);
+                      setAudioMenuOpen(false);
+                      setJournalOpen((v) => {
+                        const next = !v;
+                        if (next) engineRef.current?.playBookOpen();
+                        return next;
+                      });
+                    }}
+                    className={`${iconBtnCls} ${journalOpen ? activeNavBtn : ''}`}
+                    title="Open Akashic Journal (J)"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Journal</span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRealmsOpen(false);
+                      setJournalOpen(false);
+                      setTimeModalOpen(false);
+                      setAudioMenuOpen((v) => !v);
+                    }}
+                    className={`${iconBtnCls} font-mono-tech ${audioMenuOpen ? activeNavBtn : ''}`}
+                    title="Audio Studio & Frequency Tuning"
+                  >
+                    <Sliders className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span className="hidden md:inline">{snap.musicFrequency} Hz</span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.toggleMute()}
+                    className="p-2 text-white/80 hover:text-white hover:bg-white/6 transition-colors cursor-pointer"
+                    aria-label={snap.muted ? 'Unmute audio' : 'Mute audio'}
+                    title={snap.muted ? 'Unmute (M)' : 'Mute (M)'}
+                  >
+                    {snap.muted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-[#f29b9b]" />
+                    ) : (
+                      <Volume2 className={`w-3.5 h-3.5 ${accentText}`} />
+                    )}
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => setHudVisible(false)}
+                    className="p-2 text-white/70 hover:text-white hover:bg-white/6 transition-colors cursor-pointer"
+                    aria-label="Hide HUD"
+                    title="Zen / Hide HUD (H)"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopSpeaking();
+                      setJournalOpen(false);
+                      setRealmsOpen(false);
+                      setTimeModalOpen(false);
+                      setAudioMenuOpen(false);
+                      setFinaleDismissed(false);
+                      engineRef.current?.resetToTitle();
+                    }}
+                    className="p-2 text-white/70 hover:text-white hover:bg-white/6 transition-colors cursor-pointer"
+                    aria-label="Return to title screen"
+                    title="Return to title"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Audio Studio Tuner Popover */}
+                {audioMenuOpen && (
+                  <div
+                    className={`absolute right-0 top-12 w-80 rounded-xl p-5 animate-gentle-in z-40 ${cardSurface}`}
+                  >
+                    <div className="flex items-start justify-between pb-3 mb-4 border-b border-white/10">
+                      <div>
+                        <div className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText}`}>
+                          Harmonic Soundscape
+                        </div>
+                        <div className="font-display text-xl font-medium text-[#faf6ee] leading-tight mt-0.5">
+                          Audio &amp; Frequency
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAudioMenuOpen(false)}
+                        className="p-1 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                        aria-label="Close audio tuner"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="mb-4">
+                      <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-white/55 mb-2">
+                        Tuning Reference
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {FREQUENCY_PRESETS.map((preset) => {
+                          const active = snap.musicFrequency === preset.hz;
+                          return (
+                            <button
+                              key={preset.hz}
+                              type="button"
+                              onClick={() => engineRef.current?.setMusicFrequency(preset.hz)}
+                              className={`px-2 py-1.5 rounded-md border font-mono-tech text-[11px] transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#e8cf9b] bg-[#e8cf9b] text-[#0d1016] font-medium'
+                                  : 'border-white/12 bg-white/4 text-white/80 hover:bg-white/10 hover:text-white'
+                              }`}
+                              title={preset.label}
+                            >
+                              {preset.hz}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 mb-4">
+                      <label className="block">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-2">
+                          <span>Ambient Music</span>
+                          <span className={`font-mono-tech ${accentText}`}>{Math.round(snap.musicVolume * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(snap.musicVolume * 100)}
+                          onChange={(e) =>
+                            engineRef.current?.setAudioVolumes(Number(e.target.value) / 100, snap.sfxVolume)
+                          }
+                          className="studio-range w-full cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-2">
+                          <span>World &amp; Foley</span>
+                          <span className={`font-mono-tech ${accentText}`}>{Math.round(snap.sfxVolume * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(snap.sfxVolume * 100)}
+                          onChange={(e) =>
+                            engineRef.current?.setAudioVolumes(snap.musicVolume, Number(e.target.value) / 100)
+                          }
+                          className="studio-range w-full cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                      <span className="text-[11px] tracking-[0.04em] text-white/80">Auto-Speak Voices</span>
+                      <button
+                        type="button"
+                        onClick={() => setVoiceEnabled((v) => !v)}
+                        className={`px-3 py-1 rounded-md border font-mono-tech text-[10px] uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                          voiceEnabled
+                            ? `${accentBorder} bg-white/8 ${accentText}`
+                            : 'border-white/14 bg-transparent text-white/55 hover:text-white/85'
+                        }`}
+                      >
+                        {voiceEnabled ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* CHRONOS TIME MACHINE MODAL */}
           {timeModalOpen && (
             <div
-              className={`pointer-events-auto self-center w-full max-w-lg max-h-[78vh] overflow-y-auto rounded-2xl border p-6 my-auto shadow-2xl animate-gentle-in ${cardSurface}`}
+              className={`pointer-events-auto self-center w-full max-w-lg max-h-[78vh] overflow-y-auto rounded-xl p-6 sm:p-7 my-auto animate-gentle-in ${cardSurface}`}
             >
-              <div className="flex items-start justify-between gap-4 pb-3 border-b border-white/20 mb-4">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10 mb-5">
                 <div>
-                  <div className="text-xs font-semibold tracking-[0.12em] uppercase text-[#f4d48c] flex items-center gap-1.5 mb-1">
-                    <Clock className="w-3.5 h-3.5" />
+                  <div className={`font-mono-tech text-[10px] tracking-[0.2em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}>
+                    <Clock className="w-3 h-3" />
                     <span>Chronos Harmonic Gate</span>
                   </div>
-                  <h2 className="font-display text-2xl sm:text-3xl tracking-wide font-bold text-white">
+                  <h2 className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight">
                     Travel to Any Year
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setTimeModalOpen(false)}
-                  className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                   aria-label="Close time machine"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <p className="text-xs sm:text-sm text-[#dbe4ee] leading-relaxed mb-4">
-                Dial any year across antiquity, golden ages, or the distant future—and optionally name someone you wish to meet face-to-face by the Chronos Gate.
+              <p className="text-[13px] font-light text-white/75 leading-relaxed mb-5">
+                Dial any year across antiquity, golden ages, or the distant future—and optionally name someone you wish
+                to meet face-to-face by the Chronos Gate.
               </p>
 
-              <form onSubmit={(e) => handleTimeJump(e)} className="space-y-4">
+              <form onSubmit={(e) => handleTimeJump(e)} className="space-y-5">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-[0.08em] text-[#f4d48c] mb-1.5">
+                  <label className={`block font-mono-tech text-[10px] uppercase tracking-[0.16em] ${accentText} mb-2`}>
                     Target Year or Era
                   </label>
                   <input
@@ -1636,19 +1582,19 @@ export default function App() {
                     onChange={(e) => setTimeYearInput(e.target.value)}
                     placeholder="e.g. 3000 BC, 1492, 1901, 1947, 2099"
                     disabled={timeLoading}
-                    className="w-full bg-white/10 border border-white/30 rounded-xl px-4 py-2.5 text-sm font-semibold text-white outline-none focus:border-[#f4d48c] placeholder:text-[#94a3b8]"
+                    className="w-full bg-white/5 border border-white/16 rounded-md px-3.5 py-2.5 text-sm font-normal text-white outline-none focus:border-[#e8cf9b]/70 placeholder:text-white/35 transition-colors"
                   />
-                  <div className="flex flex-wrap gap-1.5 mt-2">
+                  <div className="flex flex-wrap gap-1.5 mt-2.5">
                     {ERA_PRESETS.map((preset) => (
                       <button
                         key={preset.year}
                         type="button"
                         disabled={timeLoading}
                         onClick={() => setTimeYearInput(preset.year)}
-                        className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-mono-tech transition-colors cursor-pointer ${
                           timeYearInput.trim() === preset.year
-                            ? 'border-[#f4d48c] bg-[#f4d48c]/22 text-[#f4d48c]'
-                            : 'border-white/20 bg-white/6 text-[#e2e8f0] hover:bg-white/14'
+                            ? 'border-[#e8cf9b]/70 bg-[#e8cf9b]/14 text-[#e8cf9b]'
+                            : 'border-white/10 bg-white/3 text-white/70 hover:bg-white/8 hover:text-white'
                         }`}
                       >
                         {preset.label}
@@ -1658,26 +1604,26 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-[0.08em] text-[#f4d48c] mb-1.5">
+                  <label className={`block font-mono-tech text-[10px] uppercase tracking-[0.16em] ${accentText} mb-2`}>
                     Person to Meet (Optional)
                   </label>
                   <input
                     type="text"
                     value={timePersonInput}
                     onChange={(e) => setTimePersonInput(e.target.value)}
-                    placeholder="Leave blank for an authentic local witness, or type a name (e.g. Nikola Tesla, Cleopatra)"
+                    placeholder="Leave blank for an authentic witness, or name a figure"
                     disabled={timeLoading}
-                    className="w-full bg-white/10 border border-white/30 rounded-xl px-4 py-2.5 text-sm font-medium text-white outline-none focus:border-[#f4d48c] placeholder:text-[#94a3b8]"
+                    className="w-full bg-white/5 border border-white/16 rounded-md px-3.5 py-2.5 text-sm font-normal text-white outline-none focus:border-[#e8cf9b]/70 placeholder:text-white/35 transition-colors"
                   />
                 </div>
 
                 {timeError && (
-                  <div className="text-xs font-semibold text-[#fca5a5] border border-[#fca5a5]/45 bg-[#3b1515]/50 rounded-lg px-3 py-2">
+                  <div className="text-xs text-[#f5b4b4] border border-[#f5b4b4]/35 bg-[#3b1515]/40 rounded-md px-3.5 py-2.5">
                     {timeError}
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
                   {snap.summonedGuest ? (
                     <button
                       type="button"
@@ -1685,27 +1631,27 @@ export default function App() {
                         setTimeModalOpen(false);
                         engineRef.current?.reopenTimeGuest();
                       }}
-                      className="text-xs font-semibold text-[#7be8f2] hover:underline cursor-pointer"
+                      className={`text-xs ${accentText} hover:underline cursor-pointer`}
                     >
-                      Speak again with {snap.summonedGuest.name} ({snap.summonedGuest.yearLabel})
+                      Return to {snap.summonedGuest.name} ({snap.summonedGuest.yearLabel})
                     </button>
                   ) : (
-                    <span className="text-xs text-[#94a3b8]">Voice greets you automatically upon arrival</span>
+                    <span className="text-[11px] text-white/45">Voice greets you upon arrival</span>
                   )}
 
                   <button
                     type="submit"
                     disabled={timeLoading || !timeYearInput.trim()}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full border border-[#f4d48c] bg-[#f4d48c] text-[#11151d] text-xs font-bold uppercase tracking-[0.1em] hover:bg-[#ffe7aa] disabled:opacity-50 cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-md border border-[#e8cf9b] bg-[#e8cf9b] text-[#0d1016] text-[11px] font-medium uppercase tracking-[0.16em] hover:bg-[#f4e2bc] disabled:opacity-45 cursor-pointer transition-colors"
                   >
                     {timeLoading ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>Tuning Gate…</span>
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-4 h-4" />
+                        <Sparkles className="w-3.5 h-3.5" />
                         <span>Jump Through Time</span>
                       </>
                     )}
@@ -1718,27 +1664,27 @@ export default function App() {
           {/* Realms Passage Overlay */}
           {realmsOpen && (
             <div
-              className={`pointer-events-auto self-center w-full max-w-lg max-h-[74vh] overflow-y-auto rounded-2xl border p-6 my-auto shadow-2xl animate-gentle-in ${cardSurface}`}
+              className={`pointer-events-auto self-center w-full max-w-lg max-h-[76vh] overflow-y-auto rounded-xl p-6 sm:p-7 my-auto animate-gentle-in ${cardSurface}`}
             >
-              <div className="flex items-start justify-between gap-4 pb-3 border-b border-white/20 mb-4">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10 mb-3">
                 <div>
-                  <div className="text-xs font-semibold tracking-[0.12em] uppercase text-[#f4d48c] mb-1">
-                    Infinite Flat Plane · Overhead Horizon
+                  <div className={`font-mono-tech text-[10px] tracking-[0.2em] uppercase ${accentText} mb-1.5`}>
+                    Eight Connected Layers
                   </div>
-                  <h2 className="font-display text-2xl sm:text-3xl tracking-wide font-bold text-white">
+                  <h2 className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight">
                     Travel Between Realms
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setRealmsOpen(false)}
-                  className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                   aria-label="Close realms menu"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="space-y-2.5">
+              <div className="divide-y divide-white/8">
                 {REALM_ORDER.map((id: RealmLayer) => {
                   const r = REALM_META[id];
                   const active = snap.realm === id;
@@ -1753,30 +1699,26 @@ export default function App() {
                         setRealmsOpen(false);
                         if (!active) engineRef.current?.travelToRealm(id);
                       }}
-                      className={`w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[#f4d48c] bg-white/14'
-                          : 'border-white/22 hover:bg-white/12 hover:border-white/45'
+                      className={`w-full text-left flex items-center justify-between gap-3 px-2 py-3.5 transition-colors cursor-pointer ${
+                        active ? 'bg-white/5' : 'hover:bg-white/4'
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="font-display text-lg sm:text-xl font-bold tracking-wide flex items-center gap-2 text-white">
+                        <div className="font-display text-xl font-medium tracking-[0.02em] flex items-center gap-2.5 text-[#faf6ee]">
                           <span className="truncate">{r.name}</span>
                           {active && (
-                            <span className="text-[11px] font-body font-bold uppercase tracking-[0.12em] text-[#f4d48c]">
-                              Here
+                            <span className={`font-mono-tech text-[9px] uppercase tracking-[0.18em] ${accentText}`}>
+                              Current
                             </span>
                           )}
                         </div>
-                        <div className="text-xs font-medium text-[#d5dde8] mt-0.5 truncate">{r.subtitle}</div>
+                        <div className="text-xs font-light text-white/62 mt-0.5 truncate">{r.subtitle}</div>
                       </div>
-                      <div className="text-right text-xs font-semibold text-[#e6edf5] shrink-0 tabular-nums">
-                        <div>
-                          {countVoices} voices · {countTreasures} art{countTech > 0 ? ` · ${countTech} tech` : ''}
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-end text-[#f4d48c]">
-                          <ChevronRight className="w-4 h-4" />
-                        </div>
+                      <div className="text-right shrink-0 flex items-center gap-3">
+                        <span className="font-mono-tech text-[10px] tracking-[0.06em] text-white/55">
+                          {countVoices}V · {countTreasures}A{countTech > 0 ? ` · ${countTech}T` : ''}
+                        </span>
+                        <ChevronRight className={`w-4 h-4 ${active ? accentText : 'text-white/35'}`} />
                       </div>
                     </button>
                   );
@@ -1788,77 +1730,73 @@ export default function App() {
           {/* Tabbed Akashic Journal Modal Overlay */}
           {journalOpen && (
             <div
-              className={`pointer-events-auto self-center w-full max-w-2xl max-h-[74vh] flex flex-col rounded-2xl border p-6 my-auto shadow-2xl animate-gentle-in ${cardSurface}`}
+              className={`pointer-events-auto self-center w-full max-w-2xl max-h-[76vh] flex flex-col rounded-xl p-6 sm:p-7 my-auto animate-gentle-in ${cardSurface}`}
             >
-              <div className="flex items-start justify-between gap-4 pb-3 border-b border-white/20">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
-                  <div className="text-xs font-semibold tracking-[0.12em] uppercase text-[#f4d48c] mb-1">
+                  <div className={`font-mono-tech text-[10px] tracking-[0.2em] uppercase ${accentText} mb-1.5`}>
                     Living Memory Hall
                   </div>
-                  <h2 className="font-display text-2xl sm:text-3xl tracking-wide font-bold text-white">
+                  <h2 className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight">
                     Akashic Journal
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setJournalOpen(false)}
-                  className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                   aria-label="Close journal"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Tabs */}
-              <div className="flex items-center gap-5 border-b border-white/20 text-xs sm:text-sm font-semibold tracking-[0.04em] mt-2 mb-4 overflow-x-auto">
+              {/* Minimal Underline Tabs */}
+              <div className="flex items-center gap-6 border-b border-white/10 text-xs tracking-[0.06em] mt-3 mb-5 overflow-x-auto">
                 {(
                   [
-                    { id: 'voices', label: `Voices (${metCount}/${TOTAL_VOICES})` },
-                    { id: 'scrolls', label: `Library Scrolls (${savedScrolls.length})` },
-                    { id: 'artifacts', label: `Treasures & Art (${artifactCount}/${TOTAL_ARTIFACTS})` },
-                    { id: 'records', label: `Records (${recordCount}/${TOTAL_RECORDS})` },
+                    { id: 'voices', label: 'Voices', count: `${metCount}/${TOTAL_VOICES}` },
+                    { id: 'scrolls', label: 'Scrolls', count: `${savedScrolls.length}` },
+                    { id: 'artifacts', label: 'Artifacts', count: `${artifactCount}/${TOTAL_ARTIFACTS}` },
+                    { id: 'records', label: 'Records', count: `${recordCount}/${TOTAL_RECORDS}` },
                   ] as const
                 ).map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setJournalTab(tab.id)}
-                    className={`pb-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    className={`pb-3 border-b transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2 ${
                       journalTab === tab.id
-                        ? 'border-[#f4d48c] text-[#f4d48c] font-bold'
-                        : 'border-transparent text-[#cbd5e1] hover:text-white'
+                        ? `border-[#e8cf9b] text-[#faf6ee] font-medium`
+                        : 'border-transparent text-white/55 hover:text-white/85'
                     }`}
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    <span className="font-mono-tech text-[10px] opacity-65">{tab.count}</span>
                   </button>
                 ))}
               </div>
 
               <div className="overflow-y-auto pr-1 flex-1 space-y-4">
                 {journalTab === 'voices' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
                     {CHARACTERS.map((ch) => {
                       const met = snap.metIds.includes(ch.id);
                       return (
-                        <div
-                          key={ch.id}
-                          className={`pb-3 border-b border-white/14 ${met ? '' : 'opacity-65'}`}
-                        >
+                        <div key={ch.id} className={`pb-3.5 border-b border-white/8 ${met ? '' : 'opacity-50'}`}>
                           <div className="flex items-baseline justify-between gap-2">
-                            <span className="font-display text-base font-bold text-white">
+                            <span className="font-display text-lg font-medium text-[#faf6ee]">
                               {met ? ch.name : 'Undiscovered Voice'}
                             </span>
-                            <span className="text-[11px] font-semibold text-[#f4d48c] shrink-0">
+                            <span className={`font-mono-tech text-[10px] ${accentText} shrink-0`}>
                               {REALM_META[ch.realm].name}
                             </span>
                           </div>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#cbd5e1] mt-0.5">
+                          <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5">
                             {ch.role}
                           </div>
                           {met && (
-                            <p className="text-xs leading-relaxed text-[#e8eef5] mt-1.5">
-                              {ch.journalSummary}
-                            </p>
+                            <p className="text-xs font-light leading-relaxed text-white/78 mt-2">{ch.journalSummary}</p>
                           )}
                         </div>
                       );
@@ -1867,21 +1805,21 @@ export default function App() {
                 )}
 
                 {journalTab === 'scrolls' && (
-                  <div className="space-y-3">
+                  <div className="divide-y divide-white/8">
                     {savedScrolls.length === 0 ? (
-                      <p className="text-sm font-medium text-[#d5dde8] py-6 text-center">
+                      <p className="text-sm font-light text-white/60 py-8 text-center">
                         Approach any library lectern across the eight realms to draw an original manuscript.
                       </p>
                     ) : (
                       savedScrolls.map((sc) => (
-                        <div key={sc.id} className="pb-3.5 border-b border-white/16 last:border-b-0">
+                        <div key={sc.id} className="py-3.5 first:pt-0">
                           <div className="flex items-baseline justify-between gap-3">
-                            <span className="font-display text-lg font-bold tracking-wide text-white">{sc.title}</span>
-                            <span className="text-xs font-semibold tabular-nums text-[#f4d48c] whitespace-nowrap">
+                            <span className="font-display text-xl font-medium text-[#faf6ee]">{sc.title}</span>
+                            <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap`}>
                               {sc.realmName} · {sc.frequencyHz} Hz
                             </span>
                           </div>
-                          <p className="text-sm leading-relaxed text-[#e8eef5] mt-1.5">{sc.content}</p>
+                          <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">{sc.content}</p>
                         </div>
                       ))
                     )}
@@ -1889,29 +1827,26 @@ export default function App() {
                 )}
 
                 {journalTab === 'artifacts' && (
-                  <div className="space-y-3">
+                  <div className="divide-y divide-white/8">
                     {ARTIFACTS.map((art) => {
                       const found = snap.artifactIds.includes(art.id);
                       return (
-                        <div
-                          key={art.id}
-                          className={`pb-3.5 border-b border-white/16 last:border-b-0 ${
-                            found ? '' : 'opacity-65'
-                          }`}
-                        >
+                        <div key={art.id} className={`py-3.5 first:pt-0 ${found ? '' : 'opacity-50'}`}>
                           <div className="flex items-baseline justify-between gap-3">
-                            <span className="font-display text-lg font-bold tracking-wide text-white">
-                              {found ? art.title : 'Uninspected Mural / Artifact'}
+                            <span className="font-display text-xl font-medium text-[#faf6ee]">
+                              {found ? art.title : 'Uninspected Artifact'}
                             </span>
-                            <span className="text-xs font-semibold tabular-nums text-[#f4d48c] whitespace-nowrap">
+                            <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap`}>
                               {REALM_META[art.realm].name} · {art.frequencyHz} Hz
                             </span>
                           </div>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#cbd5e1] mt-0.5">
+                          <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5">
                             {artifactKindLabel(art.kind)}
                           </div>
                           {found && (
-                            <p className="text-sm leading-relaxed text-[#e8eef5] mt-1.5">{art.description}</p>
+                            <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">
+                              {art.description}
+                            </p>
                           )}
                         </div>
                       );
@@ -1920,26 +1855,21 @@ export default function App() {
                 )}
 
                 {journalTab === 'records' && (
-                  <div className="space-y-3">
+                  <div className="divide-y divide-white/8">
                     {DISCOVERY_NODES.map((node) => {
                       const unlocked = snap.discoveredIds.includes(node.id);
                       return (
-                        <div
-                          key={node.id}
-                          className={`pb-3.5 border-b border-white/16 last:border-b-0 ${
-                            unlocked ? '' : 'opacity-65'
-                          }`}
-                        >
+                        <div key={node.id} className={`py-3.5 first:pt-0 ${unlocked ? '' : 'opacity-50'}`}>
                           <div className="flex items-baseline justify-between gap-3">
-                            <span className="font-display text-lg font-bold tracking-wide text-white">
+                            <span className="font-display text-xl font-medium text-[#faf6ee]">
                               {unlocked ? node.title : 'Unawakened Resonance'}
                             </span>
-                            <span className="text-xs font-semibold tabular-nums text-[#f4d48c] whitespace-nowrap">
+                            <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap`}>
                               {node.theme} · {node.frequencyHz} Hz
                             </span>
                           </div>
                           {unlocked && (
-                            <p className="text-sm leading-relaxed text-[#e8eef5] mt-1.5">{node.insight}</p>
+                            <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">{node.insight}</p>
                           )}
                         </div>
                       );
@@ -1954,9 +1884,7 @@ export default function App() {
           <div className="flex flex-col items-center justify-end gap-3">
             {/* Live AI Character or Time Machine Guest Dialogue Card */}
             {!journalOpen && !realmsOpen && !timeModalOpen && (snap.activeCharacter || snap.activeTimeGuest) && (
-              <div
-                className={`pointer-events-auto w-full max-w-xl rounded-2xl border p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
-              >
+              <div className={`pointer-events-auto w-full max-w-xl rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}>
                 {(() => {
                   const ch = snap.activeCharacter;
                   const guest = snap.activeTimeGuest;
@@ -1966,20 +1894,22 @@ export default function App() {
 
                   return (
                     <>
-                      <div className="flex items-start justify-between gap-4 mb-3">
+                      <div className="flex items-start justify-between gap-4 pb-3 mb-4 border-b border-white/10">
                         <div>
-                          <div className="text-xs font-semibold tracking-[0.09em] uppercase text-[#f4d48c] mb-1 flex items-center gap-1.5">
-                            {guest ? <Clock className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+                          <div
+                            className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} mb-1 flex items-center gap-1.5`}
+                          >
+                            {guest ? <Clock className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
                             <span>{displayRole}</span>
                           </div>
-                          <h2 className="font-display text-2xl sm:text-[28px] font-bold leading-tight tracking-[0.03em] text-white">
+                          <h2 className="font-display text-3xl font-medium leading-none tracking-[0.02em] text-[#faf6ee]">
                             {displayName}
                           </h2>
                           {guest && (
-                            <div className="text-xs font-medium text-[#9fe6f0] mt-0.5">{guest.eraAtmosphere}</div>
+                            <div className="text-xs font-light text-[#92e2ec]/85 mt-1">{guest.eraAtmosphere}</div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -1989,30 +1919,25 @@ export default function App() {
                               }
                               setHandsFree((v) => !v);
                             }}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold cursor-pointer transition-all ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border font-mono-tech text-[10px] uppercase tracking-[0.1em] cursor-pointer transition-colors ${
                               handsFree
-                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_15px_rgba(52,211,153,0.35)]'
-                                : 'border-white/30 bg-white/8 text-white/90 hover:border-[#f4d48c] hover:text-[#f4d48c]'
+                                ? 'border-[#5eead4]/60 bg-[#0d3b38]/55 text-[#99f6e4]'
+                                : 'border-white/14 bg-white/4 text-white/75 hover:border-white/30 hover:text-white'
                             }`}
                             title="Toggle Hands-Free Live Voice Chat (V)"
                           >
-                            {handsFree ? (
-                              <Mic className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
-                            ) : (
-                              <MicOff className="w-3.5 h-3.5" />
-                            )}
-                            <span className="hidden sm:inline">{handsFree ? 'Hands-Free ON' : 'Hands-Free (V)'}</span>
-                            <span className="sm:hidden">{handsFree ? 'ON' : 'Voice'}</span>
+                            {handsFree ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
+                            <span className="hidden sm:inline">{handsFree ? 'Voice ON' : 'Voice'}</span>
                           </button>
 
                           {speaking ? (
                             <button
                               type="button"
                               onClick={stopSpeaking}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[#f4d48c]/65 bg-[#f4d48c]/18 text-xs font-bold text-[#f4d48c] hover:bg-[#f4d48c] hover:text-[#11151d] cursor-pointer transition-colors"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border ${accentBorder} bg-white/8 font-mono-tech text-[10px] uppercase tracking-[0.1em] ${accentText} hover:bg-white/14 cursor-pointer transition-colors`}
                               title="Stop speaking"
                             >
-                              <Square className="w-3 h-3 fill-current" />
+                              <Square className="w-2.5 h-2.5 fill-current" />
                               <span>Stop</span>
                             </button>
                           ) : (
@@ -2023,10 +1948,10 @@ export default function App() {
                                   const last = lastSpokenRef.current;
                                   if (last) void speakResponse(last.text, last.voice, last.style, true);
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-white/30 bg-white/8 text-xs font-semibold text-white/90 hover:border-[#f4d48c] hover:text-[#f4d48c] cursor-pointer transition-colors"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-white/14 bg-white/4 font-mono-tech text-[10px] uppercase tracking-[0.1em] text-white/75 hover:border-white/30 hover:text-white cursor-pointer transition-colors"
                                 title="Hear last response aloud"
                               >
-                                <Volume2 className="w-3.5 h-3.5" />
+                                <Volume2 className="w-3 h-3" />
                                 <span>Speak</span>
                               </button>
                             )
@@ -2038,32 +1963,31 @@ export default function App() {
                               setHandsFree(false);
                               engineRef.current?.closeOverlay();
                             }}
-                            className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                            className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                             aria-label="Close dialogue"
                           >
-                            <X className="w-5 h-5" />
+                            <X className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
 
                       {/* Conversation transcript */}
-                      <div
-                        ref={chatScrollRef}
-                        className="max-h-56 overflow-y-auto space-y-3 pr-1 mb-3.5"
-                      >
+                      <div ref={chatScrollRef} className="max-h-56 overflow-y-auto space-y-3.5 pr-1 mb-4">
                         {activeMessages.map((msg, i) => (
-                          <div key={i} className="space-y-1">
+                          <div key={i} className="space-y-1.5">
                             <div
-                              className={`text-[15px] leading-relaxed font-medium ${
-                                msg.role === 'user' ? 'text-right text-[#f4d48c] italic' : 'text-left text-white'
+                              className={`text-[14.5px] leading-[1.68] ${
+                                msg.role === 'user'
+                                  ? `text-right ${accentText} italic font-light`
+                                  : 'text-left text-[#f0ebe1] font-light'
                               }`}
                             >
                               {msg.role === 'user' ? `“${msg.text}”` : msg.text}
                             </div>
                             {msg.role === 'model' && msg.citations && msg.citations.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6de3f0] uppercase tracking-wider">
-                                  <Globe className="w-3 h-3 text-[#6de3f0]" /> Live Web:
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px]">
+                                <span className="inline-flex items-center gap-1 font-mono-tech text-[9px] text-[#7dd8e6]/80 uppercase tracking-[0.14em]">
+                                  <Globe className="w-2.5 h-2.5" /> Sources
                                 </span>
                                 {msg.citations.slice(0, 3).map((cit, cIdx) => (
                                   <a
@@ -2071,10 +1995,10 @@ export default function App() {
                                     href={cit.url}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/8 hover:bg-white/16 text-[#e0f7fa] text-[11px] font-medium border border-[#5adbe6]/35 transition-colors"
+                                    className="inline-flex items-center gap-1 text-[#b8e8ef] hover:text-white border-b border-[#7dd8e6]/30 hover:border-[#7dd8e6] transition-colors pb-px"
                                   >
-                                    <span className="max-w-[130px] truncate">{cit.title || 'Source'}</span>
-                                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                    <span className="max-w-[140px] truncate">{cit.title || 'Source'}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-65" />
                                   </a>
                                 ))}
                               </div>
@@ -2082,26 +2006,23 @@ export default function App() {
                           </div>
                         ))}
 
-                        {/* Hands-free listening indicator & live voice preview */}
+                        {/* Calm static hands-free listening line */}
                         {handsFree && (
-                          <div className="rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 animate-gentle-in">
-                            <div className="flex items-center gap-2.5 text-emerald-200 font-medium overflow-hidden">
-                              <span className="relative flex h-2.5 w-2.5 shrink-0">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                              </span>
+                          <div className="rounded-md border border-[#5eead4]/30 bg-[#0d2a29]/45 px-3.5 py-2 text-xs flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-[#99f6e4] font-light overflow-hidden">
+                              <Mic className="w-3.5 h-3.5 shrink-0" />
                               <span className="truncate">
                                 {speaking
-                                  ? `${displayName} is speaking…`
+                                  ? `${displayName} is speaking`
                                   : interimText
                                     ? `Hearing: “${interimText}”`
-                                    : 'Hands-Free Listening · Speak naturally anytime…'}
+                                    : 'Listening · Speak naturally'}
                               </span>
                             </div>
                             <button
                               type="button"
                               onClick={() => setHandsFree(false)}
-                              className="text-[11px] font-semibold uppercase text-emerald-300 hover:text-white underline cursor-pointer shrink-0"
+                              className="font-mono-tech text-[10px] uppercase tracking-[0.1em] text-[#99f6e4]/80 hover:text-white underline cursor-pointer shrink-0"
                             >
                               Pause
                             </button>
@@ -2109,17 +2030,17 @@ export default function App() {
                         )}
 
                         {(greetLoading || chatLoading) && (
-                          <div className="flex items-center gap-2 text-sm font-medium text-[#d5dde8] py-1">
-                            <Loader2 className="w-4 h-4 animate-spin text-[#f4d48c]" />
+                          <div className="flex items-center gap-2 text-xs font-light text-white/65 py-1">
+                            <Loader2 className={`w-3.5 h-3.5 animate-spin ${accentText}`} />
                             <span>
                               {greetLoading
                                 ? `${displayName} turns to greet you…`
-                                : 'Searching the live web & answering…'}
+                                : 'Consulting memory & live web…'}
                             </span>
                           </div>
                         )}
                         {chatError && (
-                          <div className="text-xs font-semibold text-[#fca5a5] border border-[#fca5a5]/45 bg-[#3b1515]/50 rounded-lg px-3 py-2 flex items-center justify-between gap-3">
+                          <div className="text-xs text-[#f5b4b4] border border-[#f5b4b4]/35 bg-[#3b1515]/40 rounded-md px-3 py-2 flex items-center justify-between gap-3">
                             <span>{chatError}</span>
                             {activeMessages.length === 0 && !greetLoading && ch && (
                               <button
@@ -2139,13 +2060,13 @@ export default function App() {
                         activeMessages.length <= 1 &&
                         !chatLoading &&
                         !greetLoading && (
-                          <div className="flex flex-col sm:flex-row gap-2 mb-3">
+                          <div className="flex flex-col sm:flex-row gap-2 mb-3.5">
                             {suggestions.map((label) => (
                               <button
                                 key={label}
                                 type="button"
                                 onClick={() => sendCharacterMessage(label)}
-                                className="text-left px-3.5 py-2 rounded-xl border border-[#f4d48c]/45 bg-white/8 text-xs sm:text-[13px] font-semibold text-white leading-snug hover:bg-white/16 transition-colors cursor-pointer flex-1"
+                                className="text-left px-3 py-2 rounded-md border border-white/12 bg-white/3 text-xs font-light text-white/85 leading-snug hover:bg-white/8 hover:border-white/25 hover:text-white transition-colors cursor-pointer flex-1"
                               >
                                 {label}
                               </button>
@@ -2159,7 +2080,7 @@ export default function App() {
                           e.preventDefault();
                           sendCharacterMessage(chatInput);
                         }}
-                        className="flex items-center gap-2 pt-2.5 border-t border-white/18"
+                        className="flex items-center gap-2 pt-3 border-t border-white/10"
                       >
                         <input
                           type="text"
@@ -2167,7 +2088,7 @@ export default function App() {
                           onChange={(e) => setChatInput(e.target.value)}
                           placeholder={`Ask ${displayName} anything…`}
                           disabled={chatLoading || greetLoading}
-                          className="flex-1 bg-white/10 border border-white/30 rounded-full px-4 py-2.5 text-sm font-medium text-white outline-none focus:border-[#f4d48c] placeholder:text-[#cbd5e1]"
+                          className="flex-1 bg-white/5 border border-white/14 rounded-md px-3.5 py-2 text-sm font-light text-white outline-none focus:border-[#e8cf9b]/65 placeholder:text-white/35 transition-colors"
                         />
                         <button
                           type="button"
@@ -2178,10 +2099,10 @@ export default function App() {
                             }
                             setHandsFree((v) => !v);
                           }}
-                          className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
+                          className={`p-2 rounded-md border transition-colors cursor-pointer ${
                             handsFree
-                              ? 'border-emerald-400 bg-emerald-500/30 text-emerald-200'
-                              : 'border-white/30 bg-white/10 text-white/80 hover:text-white hover:border-[#f4d48c]'
+                              ? 'border-[#5eead4]/60 bg-[#0d3b38]/55 text-[#99f6e4]'
+                              : 'border-white/14 bg-white/4 text-white/70 hover:text-white hover:border-white/30'
                           }`}
                           title="Hands-Free Voice Mode (V)"
                           aria-label="Hands-free voice mode"
@@ -2191,7 +2112,7 @@ export default function App() {
                         <button
                           type="submit"
                           disabled={chatLoading || greetLoading || !chatInput.trim()}
-                          className="p-2.5 rounded-full border border-[#f4d48c]/70 bg-[#f4d48c]/18 text-white hover:bg-[#f4d48c] hover:text-[#11151d] disabled:opacity-40 cursor-pointer transition-colors"
+                          className={`p-2 rounded-md border ${accentBorder} bg-white/6 ${accentText} hover:bg-[#e8cf9b] hover:text-[#0d1016] disabled:opacity-35 cursor-pointer transition-colors`}
                           aria-label="Send message"
                         >
                           <Send className="w-4 h-4" />
@@ -2204,67 +2125,76 @@ export default function App() {
             )}
 
             {/* Interactive Resonance Tech Station Console Card */}
-            {!journalOpen && !realmsOpen && !timeModalOpen && !snap.activeCharacter && !snap.activeTimeGuest && snap.activeTech && (
-              <div
-                className={`pointer-events-auto w-full max-w-xl rounded-2xl border p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
-              >
-                {(() => {
-                  const tech = snap.activeTech;
-                  const activeHz = snap.techFrequencies[tech.id] ?? tech.defaultHz;
-                  return (
-                    <>
-                      <div className="flex items-start justify-between gap-4 mb-2.5">
-                        <div>
-                          <div className="text-xs font-semibold tracking-[0.1em] uppercase text-[#f4d48c] flex items-center gap-1.5 mb-1">
-                            <Activity className="w-3.5 h-3.5" />
-                            <span>Interactive Instrument</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{activeHz} Hz Active</span>
-                          </div>
-                          <h2 className="font-display text-2xl sm:text-[26px] font-bold leading-tight tracking-[0.02em] text-white">
-                            {tech.name}
-                          </h2>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => engineRef.current?.closeOverlay()}
-                          className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
-                          aria-label="Close instrument console"
-                        >
-                          <X className="w-5 h-5" />
-                        </button>
-                      </div>
-
-                      <p className="text-sm font-medium leading-relaxed text-[#e8eef5] mb-4">{tech.description}</p>
-
-                      <div className="space-y-2.5">
-                        {tech.modes.map((mode) => {
-                          const selected = activeHz === mode.hz;
-                          return (
-                            <button
-                              key={mode.hz}
-                              type="button"
-                              onClick={() => engineRef.current?.tuneTechStation(tech.id, mode.hz)}
-                              className={`w-full text-left px-4 py-3 rounded-xl border transition-colors cursor-pointer ${
-                                selected
-                                  ? 'border-[#f4d48c] bg-white/16'
-                                  : 'border-white/22 hover:bg-white/10 hover:border-white/45'
-                              }`}
+            {!journalOpen &&
+              !realmsOpen &&
+              !timeModalOpen &&
+              !snap.activeCharacter &&
+              !snap.activeTimeGuest &&
+              snap.activeTech && (
+                <div
+                  className={`pointer-events-auto w-full max-w-xl rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                >
+                  {(() => {
+                    const tech = snap.activeTech;
+                    const activeHz = snap.techFrequencies[tech.id] ?? tech.defaultHz;
+                    return (
+                      <>
+                        <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
+                          <div>
+                            <div
+                              className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
                             >
-                              <div className="flex items-baseline justify-between gap-3">
-                                <span className="font-display text-lg font-bold tracking-wide text-white">{mode.label}</span>
-                                <span className="text-xs font-bold tabular-nums text-[#f4d48c]">{mode.hz} Hz</span>
-                              </div>
-                              <p className="text-xs font-medium text-[#d8e1eb] mt-0.5 leading-relaxed">{mode.effect}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
+                              <Activity className="w-3 h-3" />
+                              <span>Instrument</span>
+                              <span aria-hidden="true" className="opacity-45">
+                                ·
+                              </span>
+                              <span>{activeHz} Hz Active</span>
+                            </div>
+                            <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
+                              {tech.name}
+                            </h2>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.closeOverlay()}
+                            className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                            aria-label="Close instrument console"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <p className="text-[13px] font-light leading-relaxed text-white/78 mb-4">{tech.description}</p>
+
+                        <div className="space-y-2">
+                          {tech.modes.map((mode) => {
+                            const selected = activeHz === mode.hz;
+                            return (
+                              <button
+                                key={mode.hz}
+                                type="button"
+                                onClick={() => engineRef.current?.tuneTechStation(tech.id, mode.hz)}
+                                className={`w-full text-left px-4 py-3 rounded-md border transition-colors cursor-pointer ${
+                                  selected
+                                    ? `${accentBorder} bg-white/8`
+                                    : 'border-white/10 bg-white/2 hover:bg-white/6 hover:border-white/22'
+                                }`}
+                              >
+                                <div className="flex items-baseline justify-between gap-3">
+                                  <span className="font-display text-lg font-medium text-[#faf6ee]">{mode.label}</span>
+                                  <span className={`font-mono-tech text-[11px] ${accentText}`}>{mode.hz} Hz</span>
+                                </div>
+                                <p className="text-xs font-light text-white/68 mt-0.5 leading-relaxed">{mode.effect}</p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
 
             {/* Wall Mural, Stele Carving & Hidden Treasure Inspection Card */}
             {!journalOpen &&
@@ -2275,34 +2205,38 @@ export default function App() {
               !snap.activeTech &&
               snap.activeArtifact && (
                 <div
-                  className={`pointer-events-auto w-full max-w-lg rounded-2xl border p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-lg rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 mb-2.5">
+                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
                     <div>
-                      <div className="text-xs font-semibold tracking-[0.1em] uppercase text-[#f4d48c] flex items-center gap-2 mb-1">
-                        <Gem className="w-3.5 h-3.5" />
+                      <div
+                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
+                      >
+                        <Gem className="w-3 h-3" />
                         <span>{artifactKindLabel(snap.activeArtifact.kind)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{snap.activeArtifact.frequencyHz} Hz</span>
+                        <span aria-hidden="true" className="opacity-45">
+                          ·
+                        </span>
+                        <span>{snap.activeArtifact.frequencyHz} Hz</span>
                       </div>
-                      <h2 className="font-display text-2xl sm:text-[26px] font-bold leading-tight tracking-[0.02em] text-white">
+                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
                         {snap.activeArtifact.title}
                       </h2>
-                      <div className="text-xs font-semibold text-[#cbd5e1] mt-0.5">{snap.activeArtifact.subtitle}</div>
+                      <div className="text-xs font-light text-white/55 mt-0.5">{snap.activeArtifact.subtitle}</div>
                     </div>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                       aria-label="Close inspection"
                     >
-                      <X className="w-5 h-5" />
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[15px] font-medium leading-relaxed text-[#f1f5f9] mb-3.5">
+                  <p className="text-[14px] font-light leading-[1.7] text-[#ebe5d9] mb-4">
                     {snap.activeArtifact.description}
                   </p>
-                  <div className="text-sm font-medium italic text-[#f4d48c] pt-3 border-t border-white/18">
+                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
                     “{snap.activeArtifact.wisdom}”
                   </div>
                 </div>
@@ -2318,48 +2252,52 @@ export default function App() {
               !snap.activeArtifact &&
               snap.activeLectern && (
                 <div
-                  className={`pointer-events-auto w-full max-w-xl rounded-2xl border p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-xl rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 mb-3">
+                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
                     <div>
-                      <div className="text-xs font-semibold tracking-[0.1em] uppercase text-[#f4d48c] flex items-center gap-1.5 mb-1">
-                        <Library className="w-3.5 h-3.5" />
+                      <div
+                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
+                      >
+                        <Library className="w-3 h-3" />
                         <span>{snap.activeLectern.libraryName}</span>
                       </div>
-                      <h2 className="font-display text-2xl sm:text-[26px] font-bold leading-tight tracking-[0.02em] text-white">
+                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
                         {activeScroll ? activeScroll.title : snap.activeLectern.label}
                       </h2>
                     </div>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                       aria-label="Close scroll"
                     >
-                      <X className="w-5 h-5" />
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   {scrollLoading && (
-                    <div className="flex items-center gap-2.5 py-6 text-sm font-medium text-[#e2e8f0]">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#f4d48c]" />
+                    <div className="flex items-center gap-2.5 py-6 text-xs font-light text-white/70">
+                      <Loader2 className={`w-3.5 h-3.5 animate-spin ${accentText}`} />
                       <span>Retrieving an unsealed manuscript from the archive…</span>
                     </div>
                   )}
 
                   {scrollError && (
-                    <div className="text-xs font-semibold text-[#fca5a5] border border-[#fca5a5]/45 bg-[#3b1515]/50 rounded-lg px-3 py-2.5 mb-3">
+                    <div className="text-xs text-[#f5b4b4] border border-[#f5b4b4]/35 bg-[#3b1515]/40 rounded-md px-3.5 py-2.5 mb-3">
                       {scrollError}
                     </div>
                   )}
 
                   {activeScroll && !scrollLoading && (
                     <>
-                      <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#f4d48c] mb-2">
+                      <div className={`font-mono-tech text-[10px] uppercase tracking-[0.14em] ${accentText} mb-2.5`}>
                         {activeScroll.category} · {activeScroll.frequencyHz} Hz
                       </div>
-                      <p className="text-[15px] font-medium leading-relaxed text-[#f1f5f9] mb-3.5">{activeScroll.content}</p>
-                      <div className="text-sm font-medium italic text-[#f4d48c] pt-3 border-t border-white/18 mb-4">
+                      <p className="text-[14px] font-light leading-[1.72] text-[#ebe5d9] mb-4">
+                        {activeScroll.content}
+                      </p>
+                      <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 mb-4`}>
                         “{activeScroll.reflection}”
                       </div>
                     </>
@@ -2370,7 +2308,7 @@ export default function App() {
                       type="button"
                       onClick={() => fetchLibraryScroll(snap.activeLectern!)}
                       disabled={scrollLoading}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#f4d48c]/65 bg-white/8 text-xs font-bold tracking-[0.06em] text-white hover:bg-[#f4d48c] hover:text-[#11151d] disabled:opacity-45 cursor-pointer transition-colors"
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-md border ${accentBorder} bg-white/5 text-[11px] font-medium tracking-[0.1em] uppercase text-[#faf6ee] hover:bg-[#e8cf9b] hover:text-[#0d1016] disabled:opacity-40 cursor-pointer transition-colors`}
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Draw Another Scroll</span>
@@ -2390,30 +2328,36 @@ export default function App() {
               !snap.activeLectern &&
               snap.activeNode && (
                 <div
-                  className={`pointer-events-auto w-full max-w-lg rounded-2xl border p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-lg rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 mb-2.5">
+                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
                     <div>
-                      <div className="text-xs font-semibold tracking-[0.1em] uppercase text-[#f4d48c] flex items-center gap-2 mb-1">
+                      <div
+                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-2 mb-1.5`}
+                      >
                         <span>{snap.activeNode.theme}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{snap.activeNode.frequencyHz} Hz</span>
+                        <span aria-hidden="true" className="opacity-45">
+                          ·
+                        </span>
+                        <span>{snap.activeNode.frequencyHz} Hz</span>
                       </div>
-                      <h2 className="font-display text-2xl sm:text-[26px] font-bold leading-tight tracking-[0.02em] text-white">
+                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
                         {snap.activeNode.title}
                       </h2>
                     </div>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
                       aria-label="Close insight"
                     >
-                      <X className="w-5 h-5" />
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[15px] font-medium leading-relaxed text-[#f1f5f9] mb-3.5">{snap.activeNode.insight}</p>
-                  <div className="text-sm font-medium italic text-[#f4d48c] pt-3 border-t border-white/18">
+                  <p className="text-[14px] font-light leading-[1.7] text-[#ebe5d9] mb-4">
+                    {snap.activeNode.insight}
+                  </p>
+                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
                     “{snap.activeNode.echo}”
                   </div>
                 </div>
@@ -2422,76 +2366,69 @@ export default function App() {
             {/* Grand Awakening Finale Payoff Banner */}
             {!showOverlayCard && snap.finaleActive && !finaleDismissed && (
               <div
-                className={`pointer-events-auto w-full max-w-md text-center rounded-2xl border px-6 py-4 animate-gentle-in ${cardSurface}`}
+                className={`pointer-events-auto w-full max-w-md text-center rounded-xl px-7 py-6 animate-gentle-in ${cardSurface}`}
               >
-                <div className="text-xs font-bold tracking-[0.12em] uppercase text-[#f4d48c] mb-1">
+                <div className={`font-mono-tech text-[10px] tracking-[0.22em] uppercase ${accentText} mb-2`}>
                   Sanctuary Harmonized
                 </div>
-                <p className="font-display text-2xl font-bold tracking-wide text-white mb-1.5">
+                <p className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight mb-2">
                   The little-known truth is the big reality.
                 </p>
-                <p className="text-sm font-medium leading-relaxed text-[#e2e8f0] mb-3">
+                <p className="text-xs font-light leading-relaxed text-white/75 mb-5">
                   Every realm, library, and luminous voice now resonates together in one continuous chord.
                 </p>
                 <button
                   type="button"
                   onClick={() => setFinaleDismissed(true)}
-                  className="px-5 py-2 rounded-full border border-[#f4d48c] text-xs font-bold tracking-[0.06em] text-white hover:bg-[#f4d48c] hover:text-[#11151d] cursor-pointer transition-colors"
+                  className={`px-6 py-2 rounded-md border ${accentBorder} text-[11px] font-medium uppercase tracking-[0.16em] text-[#faf6ee] hover:bg-[#e8cf9b] hover:text-[#0d1016] cursor-pointer transition-colors`}
                 >
                   Continue Exploring
                 </button>
               </div>
             )}
 
-            {/* Contextual Proximity Prompts */}
-            {!showOverlayCard && snap.nearbyCharacter && (
+            {/* Contextual Proximity Prompts (clean rectilinear dock with keycap badge) */}
+            {hudVisible && !showOverlayCard && snap.nearbyCharacter && (
               <button
                 type="button"
                 onClick={() => engineRef.current?.interactNearby()}
-                className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
               >
+                <span className="keycap">E</span>
                 <span>Speak with {snap.nearbyCharacter.name}</span>
-                <span aria-hidden="true" className="mx-2 opacity-50">
-                  ·
-                </span>
-                <span className="opacity-85">Press E</span>
               </button>
             )}
 
-            {!showOverlayCard && !snap.nearbyCharacter && snap.nearTimeGuest && snap.summonedGuest && (
+            {hudVisible && !showOverlayCard && !snap.nearbyCharacter && snap.nearTimeGuest && snap.summonedGuest && (
               <button
                 type="button"
                 onClick={() => engineRef.current?.interactNearby()}
-                className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
               >
+                <span className="keycap">E</span>
                 <span>
                   Speak with {snap.summonedGuest.name} ({snap.summonedGuest.yearLabel})
                 </span>
-                <span aria-hidden="true" className="mx-2 opacity-50">
-                  ·
-                </span>
-                <span className="opacity-85">Press E</span>
               </button>
             )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               snap.nearTimeMachine && (
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>Open Chronos Time Machine</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2499,17 +2436,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>Operate {snap.nearbyTech.name}</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2518,17 +2453,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>Inspect {snap.nearbyArtifact.title}</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2538,17 +2471,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>Read {snap.nearbyLectern.label}</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2559,17 +2490,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>{snap.nearbyNode.title}</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2582,46 +2511,47 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.sitAtCampfire()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>Sit Around the Fire</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
             {!showOverlayCard && snap.sittingAtFire && (
               <div
-                className={`pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-full border animate-gentle-in ${cardSurface}`}
+                className={`pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-lg animate-gentle-in ${cardSurface}`}
               >
-                <span className="text-[11px] tracking-[0.08em] uppercase opacity-75 px-1">Council Hearth</span>
+                <span className={`font-mono-tech text-[10px] tracking-[0.16em] uppercase ${accentText} px-1.5`}>
+                  Council Hearth
+                </span>
+                <span className="w-px h-4 bg-white/12" aria-hidden="true" />
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactCharacterById('chief-sitting-bear')}
-                  className="px-3.5 py-1.5 rounded-full border border-white/25 text-xs hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-light text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Chief Sitting Bear
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactCharacterById('grandmother-water')}
-                  className="px-3.5 py-1.5 rounded-full border border-white/25 text-xs hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-light text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Grandmother Running Water
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.standFromCampfire()}
-                  className="px-3.5 py-1.5 rounded-full border border-white/20 text-xs opacity-80 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/10 text-xs font-light text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Stand Up (Esc)
+                  Stand Up
                 </button>
               </div>
             )}
 
-            {!showOverlayCard &&
+            {hudVisible &&
+              !showOverlayCard &&
               !snap.nearbyCharacter &&
               !snap.nearTimeGuest &&
               !snap.nearTimeMachine &&
@@ -2634,40 +2564,60 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto px-5 py-2.5 rounded-full border text-xs tracking-[0.06em] transition-colors cursor-pointer animate-gentle-in ${surfaceControlBg}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
+                  <span className="keycap">E</span>
                   <span>{isDark ? 'Ascend to the Courtyard' : 'Step Through the Veil'}</span>
-                  <span aria-hidden="true" className="mx-2 opacity-50">
-                    ·
-                  </span>
-                  <span className="opacity-85">Press E</span>
                 </button>
               )}
 
-            {/* Subtle Desktop Control Hint */}
-            {!isTouchDevice && !showOverlayCard && (
-              <div
-                className="text-xs font-semibold tracking-[0.04em] px-4 py-1.5 rounded-full bg-[#0e131c]/88 border border-white/25 text-white shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
-              >
-                WASD Move · Shift Sprint · Drag or Click to Look · E Interact · T Time Gate · Space Pulse · R Realms · J Journal
+            {/* Whisper-quiet unboxed keycap strip */}
+            {hudVisible && !isTouchDevice && !showOverlayCard && (
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] font-mono-tech tracking-[0.08em] uppercase text-white/68 text-shadow-cinema select-none">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">WASD</span> Move
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">Shift</span> Sprint
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">E</span> Interact
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">T</span> Time
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">Space</span> Pulse
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">R</span> Realms
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">J</span> Journal
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">H</span> Zen
+                </span>
               </div>
             )}
           </div>
 
           {/* Aetheric Pulse Button */}
-          <button
-            type="button"
-            onClick={() => engineRef.current?.emitAetherPulse()}
-            className={`pointer-events-auto fixed right-5 bottom-6 flex items-center gap-2 px-4 py-3 rounded-full border text-xs tracking-[0.08em] uppercase transition-colors cursor-pointer ${surfaceControlBg}`}
-            title="Emit Aetheric Pulse (Space)"
-            aria-label="Emit Aetheric Pulse"
-          >
-            <Radio className="w-4 h-4" />
-            <span>Pulse</span>
-          </button>
+          {hudVisible && (
+            <button
+              type="button"
+              onClick={() => engineRef.current?.emitAetherPulse()}
+              className={`pointer-events-auto fixed right-5 bottom-6 inline-flex items-center gap-2 px-4 py-2.5 rounded-md font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer ${dockSurface}`}
+              title="Emit Aetheric Pulse (Space)"
+              aria-label="Emit Aetheric Pulse"
+            >
+              <Radio className={`w-3.5 h-3.5 ${accentText}`} />
+              <span>Pulse</span>
+            </button>
+          )}
 
           {/* Mobile Touch Virtual Joystick */}
-          {isTouchDevice && (
+          {hudVisible && isTouchDevice && (
             <div
               ref={joystickBaseRef}
               onPointerDown={handleJoyDown}
@@ -2676,8 +2626,8 @@ export default function App() {
               onPointerCancel={handleJoyUp}
               className={`pointer-events-auto fixed left-5 bottom-6 w-24 h-24 rounded-full border flex items-center justify-center touch-none ${
                 isDark
-                  ? 'bg-[#121c2c]/62 border-[#7fdce6]/32'
-                  : 'bg-[#2a241c]/58 border-[#f4dba4]/34'
+                  ? 'bg-[#0a1320]/65 border-[#89e3ee]/32'
+                  : 'bg-[#12100d]/62 border-[#e8cf9b]/32'
               }`}
               aria-label="Movement joystick"
             >
@@ -2685,8 +2635,8 @@ export default function App() {
                 ref={joystickKnobRef}
                 className={`w-10 h-10 rounded-full border ${
                   isDark
-                    ? 'bg-[#7fdce6]/42 border-[#c2f2f7]/60'
-                    : 'bg-[#f4dba4]/46 border-[#fff3d2]/65'
+                    ? 'bg-[#89e3ee]/38 border-[#c6f3f8]/55'
+                    : 'bg-[#e8cf9b]/40 border-[#f5e7c6]/60'
                 }`}
               />
             </div>

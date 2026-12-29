@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { HarmonicAudioEngine, FootstepSurface } from './audio';
 import { CharacterVisual } from './characters';
@@ -80,10 +81,69 @@ const _colorB = new THREE.Color();
 const _colorOut = new THREE.Color();
 const _burstColor = new THREE.Color();
 
-const SURFACE_SKY_BG = new THREE.Color(0x162b4a);
-const SURFACE_SKY_TOP = new THREE.Color(0x07152e);
-const SURFACE_SKY_MID = new THREE.Color(0x163968);
-const SURFACE_SKY_HOR = new THREE.Color(0x4c78a8);
+const SURFACE_SKY_BG = new THREE.Color(0x5c80a8);
+const SURFACE_SKY_TOP = new THREE.Color(0x0e2a54);
+const SURFACE_SKY_MID = new THREE.Color(0x3b6fa2);
+const SURFACE_SKY_HOR = new THREE.Color(0xdfb282);
+
+const CINEMATIC_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignette: { value: 0.28 },
+    uContrast: { value: 1.055 },
+    uSaturation: { value: 1.08 },
+    uWarmth: { value: 0.025 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uWarmth;
+    varying vec2 vUv;
+
+    float ditherHash(vec2 p) {
+      return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 col = max(texel.rgb, vec3(0.0));
+
+      // Gentle optical filmic S-curve contrast
+      col = pow(col, vec3(1.0 / 1.02));
+      col = (col - 0.5) * uContrast + 0.5;
+      col = max(col, vec3(0.0));
+
+      // Subtle split-tone: warm sunlit highlights, cool sapphire deep shadows
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 shadowTint = vec3(0.95, 0.98, 1.05);
+      vec3 highlightTint = vec3(1.0 + uWarmth, 1.0 + uWarmth * 0.45, 1.0 - uWarmth * 0.55);
+      col *= mix(shadowTint, highlightTint, smoothstep(0.15, 0.85, lum));
+
+      // Refined saturation boost
+      float gray = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(gray), col, uSaturation);
+
+      // Soft optical lens vignette
+      vec2 centered = (vUv - 0.5) * vec2(1.08, 1.0);
+      float vig = 1.0 - smoothstep(0.42, 0.96, length(centered)) * uVignette;
+      col *= vig;
+
+      // Imperceptible anti-banding film dither
+      col += (ditherHash(vUv * vec2(1920.0, 1080.0)) - 0.5) * (1.0 / 255.0);
+
+      gl_FragColor = vec4(max(col, vec3(0.0)), texel.a);
+    }
+  `,
+};
 
 interface BurstParticle {
   mesh: THREE.Sprite;
@@ -105,6 +165,7 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       uSunDir: { value: new THREE.Vector3(0.55, 0.34, -0.58).normalize() },
       uSunGlow: { value: new THREE.Color(0xffe6b8) },
       uEraTint: { value: new THREE.Color(0xffffff) },
+      uStarIntensity: { value: 0.85 },
       uSkyTex: { value: skyTex || null },
       uHasSkyTex: { value: skyTex ? 1.0 : 0.0 },
     },
@@ -123,6 +184,7 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       uniform vec3 uSunDir;
       uniform vec3 uSunGlow;
       uniform vec3 uEraTint;
+      uniform float uStarIntensity;
       uniform sampler2D uSkyTex;
       uniform float uHasSkyTex;
       varying vec3 vDir;
@@ -162,36 +224,53 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
         vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
         col = mix(col, uTop, smoothstep(0.22, 0.86, h));
 
-        // Sample high-resolution 360 panoramic mountain & cloud texture around horizon band
+        // Sample high-resolution 360 panoramic golden-hour sky texture around horizon band
         if (uHasSkyTex > 0.5) {
           float az = atan(d.z, d.x) / 6.2831853 + 0.5;
-          vec2 pUv = vec2(fract(az + uTime * 0.0004), clamp(d.y * 1.18 + 0.06, 0.02, 0.98));
+          // Stretch mirrored repeat across full circle for seamless horizon
+          vec2 pUv = vec2(az * 2.0 + uTime * 0.00035, clamp(d.y * 1.12 + 0.10, 0.02, 0.98));
           vec3 pano = texture2D(uSkyTex, pUv).rgb;
-          float panoWeight = smoothstep(-0.08, 0.06, d.y) * smoothstep(0.86, 0.24, d.y);
-          vec3 tintedPano = pano * mix(vec3(1.0), uHorizon * 1.1, 0.48);
-          col = mix(col, tintedPano, panoWeight * 0.45);
+          float panoWeight = smoothstep(-0.06, 0.05, d.y) * smoothstep(0.92, 0.18, d.y);
+          vec3 tintedPano = pano * mix(vec3(1.0), mix(uHorizon, uMid, clamp(d.y * 1.6, 0.0, 1.0)) * 1.15, 0.30);
+          col = mix(col, tintedPano, panoWeight * 0.78);
         }
 
-        // Luminous drifting firmament clouds above the sculpted mountain peaks
-        if (d.y > 0.04) {
-          vec2 cloudUv = d.xz / (d.y + 0.16) * 1.45;
-          cloudUv += vec2(uTime * 0.011, uTime * 0.004);
+        // Delicate high-zenith evening stars fading naturally near golden horizon
+        if (uStarIntensity > 0.02 && d.y > 0.18) {
+          vec2 starUv = vec2(atan(d.z, d.x) * 52.0, d.y * 104.0);
+          vec2 cell = floor(starUv);
+          vec2 f = fract(starUv) - 0.5;
+          float rnd = hash21(cell);
+          if (rnd > 0.87) {
+            vec2 offset = vec2(hash21(cell + 17.3) - 0.5, hash21(cell + 43.1) - 0.5) * 0.65;
+            float dist = length(f - offset);
+            float twinkle = 0.72 + 0.28 * sin(uTime * (2.0 + rnd * 3.0) + rnd * 40.0);
+            float star = smoothstep(0.14, 0.0, dist) * twinkle * smoothstep(0.22, 0.58, d.y);
+            vec3 starCol = mix(vec3(0.82, 0.91, 1.0), vec3(1.0, 0.93, 0.80), fract(rnd * 13.7));
+            col += starCol * star * uStarIntensity * 0.75;
+          }
+        }
+
+        // Soft drifting backlit high-altitude cirrus wisps
+        if (d.y > 0.08) {
+          vec2 cloudUv = d.xz / (d.y + 0.22) * 1.35;
+          cloudUv += vec2(uTime * 0.009, uTime * 0.003);
           float baseNoise = fbm(cloudUv);
-          float detail = fbm(cloudUv * 2.3 - vec2(uTime * 0.016, 0.0));
-          float cloudDensity = smoothstep(0.54, 0.82, baseNoise * 0.72 + detail * 0.28);
-          float altitudeMask = smoothstep(0.06, 0.35, d.y) * smoothstep(0.98, 0.62, d.y);
+          float detail = fbm(cloudUv * 2.4 - vec2(uTime * 0.013, 0.0));
+          float cloudDensity = smoothstep(0.58, 0.86, baseNoise * 0.72 + detail * 0.28);
+          float altitudeMask = smoothstep(0.12, 0.36, d.y) * smoothstep(0.96, 0.55, d.y);
           float cloudMask = cloudDensity * altitudeMask;
 
           float sunAlign = max(dot(d, uSunDir), 0.0);
-          vec3 cloudShadow = mix(uMid * 0.86, vec3(0.38, 0.48, 0.64), 0.55);
-          vec3 cloudLit = mix(uHorizon * 1.15, uSunGlow, pow(sunAlign, 3.5) * 0.55);
-          float shade = smoothstep(0.35, 0.85, detail);
+          vec3 cloudShadow = mix(uMid * 0.92, vec3(0.46, 0.54, 0.68), 0.45);
+          vec3 cloudLit = mix(vec3(1.0, 0.94, 0.86), uSunGlow * 1.15, pow(sunAlign, 2.5) * 0.65);
+          float shade = smoothstep(0.32, 0.84, detail);
           vec3 cloudCol = mix(cloudShadow, cloudLit, shade);
-          col = mix(col, cloudCol, cloudMask * 0.62);
+          col = mix(col, cloudCol, cloudMask * 0.34);
         }
 
         float sunAmt = max(dot(d, uSunDir), 0.0);
-        col += uSunGlow * (pow(sunAmt, 32.0) * 0.14 + pow(sunAmt, 240.0) * 1.15);
+        col += uSunGlow * (pow(sunAmt, 12.0) * 0.14 + pow(sunAmt, 48.0) * 0.22 + pow(sunAmt, 320.0) * 1.25);
         col *= uEraTint;
         gl_FragColor = vec4(col, 1.0);
       }
@@ -319,8 +398,8 @@ export class SanctuaryEngine {
         const gpu = String(probe.getParameter(param));
         const maxTex = Number(probe.getParameter(probe.MAX_TEXTURE_SIZE)) || 0;
         return (
-          /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Basic Render|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
-          maxTex < 2048
+          /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
+          maxTex < 4096
         );
       } catch {
         return true;
@@ -365,16 +444,16 @@ export class SanctuaryEngine {
 
       this.scene = new THREE.Scene();
       this.scene.background = SURFACE_SKY_BG.clone();
-      // Strictly zero fog / atmospheric haze so far architecture and details stay crisp
-      this.scene.fog = null;
+      // Subtle atmospheric perspective blends distant horizons seamlessly while keeping foreground razor-sharp
+      this.scene.fog = new THREE.FogExp2(0x8ea7c4, 0.0028);
 
-      this.camera = new THREE.PerspectiveCamera(58, width / height, 0.15, 420);
-      this.camera.position.set(0, 4.2, 16.5);
+      this.camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 420);
+      this.camera.position.set(0, 4.0, 15.8);
       this.camera.lookAt(0, 2.2, -6);
 
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.28;
+      this.scene.environmentIntensity = 0.56;
       pmrem.dispose();
 
       const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -383,27 +462,29 @@ export class SanctuaryEngine {
       this.skyDome = createSkyDome(this.textures.skyPanoramaMap);
       this.scene.add(this.skyDome);
 
-      this.hemiLight = new THREE.HemisphereLight(0x99cef5, 0x6b583e, 0.62);
+      this.hemiLight = new THREE.HemisphereLight(0x9ec4ea, 0x5e4c36, 0.62);
       this.scene.add(this.hemiLight);
 
-      // Studio key directional sun shadows: 2048x2048 for sharp realism without GPU buffer exhaustion
-      this.sunLight = new THREE.DirectionalLight(0xfff0cc, 2.85);
-      this.sunLight.position.set(22, 26, 18);
+      // Expanded golden-hour shadow frustum covers courtyard + all 4 monumental gates cleanly
+      const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
+      this.sunLight = new THREE.DirectionalLight(0xffd7a1, 2.95);
+      this.sunLight.position.set(36, 26, -34);
       this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.width = 2048;
-      this.sunLight.shadow.mapSize.height = 2048;
-      this.sunLight.shadow.camera.near = 2;
-      this.sunLight.shadow.camera.far = 78;
-      this.sunLight.shadow.camera.left = -26;
-      this.sunLight.shadow.camera.right = 26;
-      this.sunLight.shadow.camera.top = 26;
-      this.sunLight.shadow.camera.bottom = -26;
-      this.sunLight.shadow.bias = -0.00025;
-      this.sunLight.shadow.normalBias = 0.015;
+      this.sunLight.shadow.mapSize.width = maxShadowSize;
+      this.sunLight.shadow.mapSize.height = maxShadowSize;
+      this.sunLight.shadow.camera.near = 4;
+      this.sunLight.shadow.camera.far = 148;
+      this.sunLight.shadow.camera.left = -54;
+      this.sunLight.shadow.camera.right = 54;
+      this.sunLight.shadow.camera.top = 54;
+      this.sunLight.shadow.camera.bottom = -54;
+      this.sunLight.shadow.bias = -0.00022;
+      this.sunLight.shadow.normalBias = 0.025;
+      this.sunLight.shadow.radius = 2.6;
       this.scene.add(this.sunLight);
 
-      this.rimLight = new THREE.DirectionalLight(0x9ecbe8, 0.65);
-      this.rimLight.position.set(-18, 14, -22);
+      this.rimLight = new THREE.DirectionalLight(0xaad2f2, 0.72);
+      this.rimLight.position.set(-24, 16, 28);
       this.scene.add(this.rimLight);
 
       const hCyan1 = new THREE.PointLight(0x5adbe6, 26, 38, 1.45);
@@ -495,15 +576,17 @@ export class SanctuaryEngine {
           );
           this.composer = new EffectComposer(this.renderer, rt);
           this.composer.addPass(new RenderPass(this.scene, this.camera));
-          // High-threshold HDR bloom so ONLY candle flames, golden terrace inlays, lotuses, and crystals bloom
+          // High-threshold HDR bloom so ONLY candle flames, golden inlays, lotuses, and crystals bloom gently
           this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-            0.24,
-            0.36,
-            0.88
+            0.19,
+            0.52,
+            0.90
           );
           this.bloomPass.enabled = true;
           this.composer.addPass(this.bloomPass);
+          const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+          this.composer.addPass(gradePass);
           this.composer.addPass(new OutputPass());
           try {
             this.renderer.compile(this.scene, this.camera);
@@ -1221,12 +1304,12 @@ export class SanctuaryEngine {
   }
 
   private updateTitleCamera(): void {
-    const t = this.elapsed * 0.14;
-    const cx = Math.sin(t) * 6.4;
-    const cz = 14.2 + Math.cos(t * 0.8) * 1.4;
-    const cy = 4.1 + Math.sin(t * 0.6) * 0.45;
+    const t = this.elapsed * 0.11;
+    const cx = Math.sin(t) * 7.6;
+    const cz = 14.8 + Math.cos(t * 0.72) * 1.5;
+    const cy = 3.55 + Math.sin(t * 0.55) * 0.32;
     this.camera.position.set(cx, cy, cz);
-    _lookTarget.set(0.6, 2.5, -8.2);
+    _lookTarget.set(0.2, 2.35, -9.5);
     this.camera.lookAt(_lookTarget);
   }
 
@@ -1908,8 +1991,15 @@ export class SanctuaryEngine {
     const meta = REALM_META[this.realm];
     const rate = 3.6;
 
-    // Strictly zero fog so terrain, horizon, and all textures remain ultra crisp
-    if (this.scene.fog !== null) this.scene.fog = null;
+    // Smooth aerial perspective fog blended per realm
+    const targetFogDensity = meta.fogDensity > 0 ? meta.fogDensity : 0.0018;
+    if (!(this.scene.fog instanceof THREE.FogExp2)) {
+      this.scene.fog = new THREE.FogExp2(meta.fogColor, targetFogDensity);
+    } else {
+      _colorA.setHex(meta.fogColor);
+      this.scene.fog.color.lerp(_colorA, Math.min(1, dt * rate));
+      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFogDensity, rate, dt);
+    }
 
     if (this.scene.background instanceof THREE.Color) {
       _colorA.setHex(meta.bgColor);
@@ -1925,6 +2015,20 @@ export class SanctuaryEngine {
       if (skyMat.uniforms.uEraTint) {
         const targetTint = this.realm === 'surface' && this.summonedGuest ? this.eraTintColor : _colorA.setHex(0xffffff);
         skyMat.uniforms.uEraTint.value.lerp(targetTint, Math.min(1, dt * 2.5));
+      }
+      if (skyMat.uniforms.uStarIntensity) {
+        const targetStars =
+          this.realm === 'surface'
+            ? 0.42
+            : this.realm === 'atlantis' || this.realm === 'tartaria' || this.realm === 'lemuria'
+              ? 0.55
+              : 0.25;
+        skyMat.uniforms.uStarIntensity.value = THREE.MathUtils.damp(
+          skyMat.uniforms.uStarIntensity.value,
+          targetStars,
+          rate,
+          dt
+        );
       }
     }
 

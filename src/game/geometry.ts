@@ -1764,96 +1764,240 @@ export function buildDualWorld(
   // =========================================================================
   // 1E. THE FOUR GREAT MONUMENTAL GATES (Sentinels, Leviathans, Summers, Tigers)
   // =========================================================================
-  const cinnabarMat = new THREE.MeshStandardMaterial({
-    color: 0x9e3428,
+  const cinnabarMat = new THREE.MeshPhysicalMaterial({
+    color: 0x8d2b22,
     map: textures.travertineMap,
     normalMap: textures.travertineNormal,
-    roughness: 0.62,
+    roughness: 0.42,
     metalness: 0.06,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.28,
   });
   const obsidianMat = new THREE.MeshPhysicalMaterial({
-    color: 0x16181d,
-    roughness: 0.14,
-    metalness: 0.82,
+    color: 0xffffff,
+    map: textures.obsidianMarbleMap,
+    normalMap: textures.obsidianMarbleNormal,
+    roughnessMap: textures.obsidianMarbleRoughness,
+    roughness: 0.24,
+    metalness: 0.32,
     clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
+    clearcoatRoughness: 0.14,
   });
-  const marbleGateMat = new THREE.MeshStandardMaterial({
-    color: 0xfdfaf5,
+  const marbleGateMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfbf7f0,
     map: textures.limestoneMap,
     normalMap: textures.limestoneNormal,
-    roughness: 0.38,
+    roughnessMap: textures.limestoneRoughness,
+    roughness: 0.34,
     metalness: 0.04,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.32,
   });
 
-  // Base shared gate pillar geometry
-  const gatePillarGeo = new THREE.CylinderGeometry(0.58, 0.72, 8.4, 24);
-  const gateLintelGeo = new THREE.BoxGeometry(9.2, 1.25, 1.6);
-  const gateBaseGeo = new THREE.BoxGeometry(10.8, 0.55, 3.8);
+  // Shared classical sculpted column LatheGeometry (flared plinth → entasis shaft → astragal → echinus)
+  const gateColProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.92, 0.0),
+    new THREE.Vector2(0.92, 0.34),
+    new THREE.Vector2(0.82, 0.46),
+    new THREE.Vector2(0.76, 0.72),
+    new THREE.Vector2(0.68, 0.88),
+    new THREE.Vector2(0.71, 3.2),
+    new THREE.Vector2(0.62, 6.4),
+    new THREE.Vector2(0.56, 7.6),
+    new THREE.Vector2(0.66, 7.82),
+    new THREE.Vector2(0.58, 7.98),
+    new THREE.Vector2(0.84, 8.22),
+    new THREE.Vector2(0.96, 8.5),
+    new THREE.Vector2(0.0, 8.5),
+  ];
+  const gateSculptedColGeo = new THREE.LatheGeometry(gateColProfile, 32);
+
+  // Shared stepped monumental podium helper
+  const buildSteppedGateBase = (primaryMat: THREE.Material, inlayMat: THREE.Material) => {
+    const baseGrp = new THREE.Group();
+    const low = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.38, 5.0), primaryMat);
+    low.position.y = 0.19;
+    low.castShadow = true;
+    low.receiveShadow = true;
+    baseGrp.add(low);
+
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.32, 3.9), inlayMat);
+    mid.position.y = 0.54;
+    mid.castShadow = true;
+    mid.receiveShadow = true;
+    baseGrp.add(mid);
+
+    const top = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.18, 3.2), primaryMat);
+    top.position.y = 0.79;
+    top.castShadow = true;
+    top.receiveShadow = true;
+    baseGrp.add(top);
+
+    const brassTrim = new THREE.Mesh(new THREE.BoxGeometry(11.72, 0.06, 4.02), brassMat);
+    brassTrim.position.y = 0.69;
+    baseGrp.add(brassTrim);
+    return baseGrp;
+  };
+
+  // Shared bronze ceremonial brazier helper
+  const buildGateBrazier = (glowColor: number, x: number, z: number) => {
+    const bGrp = new THREE.Group();
+    bGrp.position.set(x, 0, z);
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 1.1, 16), obsidianMat);
+    ped.position.y = 0.55;
+    ped.castShadow = true;
+    bGrp.add(ped);
+    const bowlProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.18, 0.05),
+      new THREE.Vector2(0.42, 0.28),
+      new THREE.Vector2(0.48, 0.42),
+      new THREE.Vector2(0.40, 0.42),
+      new THREE.Vector2(0.28, 0.22),
+      new THREE.Vector2(0.0, 0.18),
+    ];
+    const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlProfile, 24), brassMat);
+    bowl.position.y = 1.08;
+    bGrp.add(bowl);
+    const ember = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 1),
+      new THREE.MeshStandardMaterial({
+        color: glowColor,
+        emissive: glowColor,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+      })
+    );
+    ember.position.y = 1.56;
+    bGrp.add(ember);
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: glowColor,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    glow.position.y = 1.62;
+    glow.scale.set(2.2, 2.2, 1);
+    bGrp.add(glow);
+    return bGrp;
+  };
+
+  // Shared entablature with cornice & gold frieze inlay
+  const buildEntablature = (primaryMat: THREE.Material, accentMat: THREE.Material, glowColor: number) => {
+    const eGrp = new THREE.Group();
+    eGrp.position.y = 9.15;
+    const architrave = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.46, 1.95), primaryMat);
+    architrave.position.y = 0.0;
+    architrave.castShadow = true;
+    architrave.receiveShadow = true;
+    eGrp.add(architrave);
+
+    const frieze = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.68, 1.68), accentMat);
+    frieze.position.y = 0.56;
+    frieze.castShadow = true;
+    eGrp.add(frieze);
+
+    const glowStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(8.8, 0.07, 1.74),
+      new THREE.MeshStandardMaterial({
+        color: glowColor,
+        emissive: glowColor,
+        emissiveIntensity: 1.75,
+        roughness: 0.15,
+      })
+    );
+    glowStrip.position.y = 0.56;
+    eGrp.add(glowStrip);
+
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.34, 2.38), primaryMat);
+    cornice.position.y = 1.07;
+    cornice.castShadow = true;
+    eGrp.add(cornice);
+
+    const crestRim = new THREE.Mesh(new THREE.BoxGeometry(10.95, 0.08, 2.48), brassMat);
+    crestRim.position.y = 1.24;
+    eGrp.add(crestRim);
+    return eGrp;
+  };
 
   // 1. THE SENTINELS GATE (East: [42, SURFACE_Y, 0], yaw = -Math.PI / 2)
   const sentinelsGate = new THREE.Group();
   sentinelsGate.position.set(42, SURFACE_Y, 0);
   sentinelsGate.rotation.y = -Math.PI / 2;
-
-  const sBase = new THREE.Mesh(gateBaseGeo, limestoneMat);
-  sBase.position.y = 0.27;
-  sBase.castShadow = true;
-  sBase.receiveShadow = true;
-  sentinelsGate.add(sBase);
+  sentinelsGate.add(buildSteppedGateBase(limestoneMat, obsidianMat));
 
   [-3.8, 3.8].forEach((px) => {
-    const col = new THREE.Mesh(gatePillarGeo, limestoneMat);
-    col.position.set(px, 4.45, 0);
+    const col = new THREE.Mesh(gateSculptedColGeo, limestoneMat);
+    col.position.set(px, 0.88, 0);
     col.castShadow = true;
     col.receiveShadow = true;
     sentinelsGate.add(col);
 
-    const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.06, 12, 32).rotateX(Math.PI / 2), brassMat);
-    bRing.position.set(px, 1.2, 0);
-    sentinelsGate.add(bRing);
-
-    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), limestoneMat);
-    tCap.position.set(px, 8.7, 0);
-    tCap.castShadow = true;
-    sentinelsGate.add(tCap);
+    [1.65, 5.1, 8.65].forEach((ry) => {
+      const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.055, 14, 32).rotateX(Math.PI / 2), brassMat);
+      bRing.position.set(px, ry, 0);
+      sentinelsGate.add(bRing);
+    });
   });
 
-  const sLintel = new THREE.Mesh(gateLintelGeo, limestoneMat);
-  sLintel.position.y = 9.35;
-  sLintel.castShadow = true;
-  sentinelsGate.add(sLintel);
+  sentinelsGate.add(buildEntablature(limestoneMat, obsidianMat, 0xf2c875));
+  sentinelsGate.add(buildGateBrazier(0xffcb66, -2.55, 2.35));
+  sentinelsGate.add(buildGateBrazier(0xffcb66, 2.55, 2.35));
 
-  const sEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.25, 32).rotateX(Math.PI / 2), brassMat);
-  sEmblem.position.set(0, 9.35, 0.85);
-  sentinelsGate.add(sEmblem);
-
-  const sBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 2), amberCrystalMat);
-  sBeacon.position.set(0, 10.45, 0);
+  const sEmblemRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.09, 16, 40), brassMat);
+  sEmblemRing.position.set(0, 9.7, 0.92);
+  sentinelsGate.add(sEmblemRing);
+  const sBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.50, 2), amberCrystalMat);
+  sBeacon.position.set(0, 11.15, 0);
   sentinelsGate.add(sBeacon);
 
-  // Twin sentinel guardian statues flanking the approach
-  [-5.4, 5.4].forEach((sx) => {
-    const sPed = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 1.2), travertineMat);
-    sPed.position.set(sx, 0.8, 1.2);
+  // Sculpted armored sentinel statues flanking the approach
+  [-5.6, 5.6].forEach((sx) => {
+    const sPed = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.55, 1.45), obsidianMat);
+    sPed.position.set(sx, 0.78, 1.45);
     sPed.castShadow = true;
     sentinelsGate.add(sPed);
 
-    const sTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 1.4, 16), limestoneMat);
-    sTorso.position.set(sx, 2.3, 1.2);
-    sTorso.castShadow = true;
-    sentinelsGate.add(sTorso);
+    const sCap = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.14, 1.62), brassMat);
+    sCap.position.set(sx, 1.58, 1.45);
+    sentinelsGate.add(sCap);
 
-    const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), brassMat);
-    sHead.position.set(sx, 3.15, 1.2);
+    const robeProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.46, 0.0),
+      new THREE.Vector2(0.42, 0.85),
+      new THREE.Vector2(0.32, 1.45),
+      new THREE.Vector2(0.38, 1.92),
+      new THREE.Vector2(0.24, 2.08),
+      new THREE.Vector2(0.0, 2.12),
+    ];
+    const sBody = new THREE.Mesh(new THREE.LatheGeometry(robeProfile, 24), marbleGateMat);
+    sBody.position.set(sx, 1.64, 1.45);
+    sBody.castShadow = true;
+    sentinelsGate.add(sBody);
+
+    const pauldronL = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), brassMat);
+    pauldronL.position.set(sx - 0.36, 3.45, 1.45);
+    pauldronL.scale.set(1.0, 0.72, 1.0);
+    sentinelsGate.add(pauldronL);
+    const pauldronR = pauldronL.clone();
+    pauldronR.position.x = sx + 0.36;
+    sentinelsGate.add(pauldronR);
+
+    const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), brassMat);
+    sHead.position.set(sx, 3.92, 1.45);
     sentinelsGate.add(sHead);
+    const sCrest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.44), obsidianMat);
+    sCrest.position.set(sx, 4.18, 1.45);
+    sentinelsGate.add(sCrest);
 
-    const sHelm = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.45, 16), brassMat);
-    sHelm.position.set(sx, 3.45, 1.2);
-    sentinelsGate.add(sHelm);
-
-    const sStaff = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.6, 12), brassMat);
-    sStaff.position.set(sx + (sx > 0 ? -0.32 : 0.32), 2.6, 1.45);
+    const sStaff = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 4.1, 14), brassMat);
+    sStaff.position.set(sx + (sx > 0 ? -0.42 : 0.42), 3.68, 1.65);
     sentinelsGate.add(sStaff);
   });
   surfaceGroup.add(sentinelsGate);
@@ -1862,60 +2006,47 @@ export function buildDualWorld(
   const leviathansGate = new THREE.Group();
   leviathansGate.position.set(0, SURFACE_Y, -42);
   leviathansGate.rotation.y = 0;
-
-  const lBase = new THREE.Mesh(gateBaseGeo, cavernWallMat);
-  lBase.position.y = 0.27;
-  lBase.castShadow = true;
-  lBase.receiveShadow = true;
-  leviathansGate.add(lBase);
+  leviathansGate.add(buildSteppedGateBase(obsidianMat, cavernWallMat));
 
   [-3.8, 3.8].forEach((px) => {
-    const col = new THREE.Mesh(gatePillarGeo, cavernWallMat);
-    col.position.set(px, 4.45, 0);
+    const col = new THREE.Mesh(gateSculptedColGeo, obsidianMat);
+    col.position.set(px, 0.88, 0);
     col.castShadow = true;
     col.receiveShadow = true;
     leviathansGate.add(col);
 
-    const waveRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.07, 12, 32).rotateX(Math.PI / 2), brassMat);
-    waveRing.position.set(px, 1.2, 0);
-    leviathansGate.add(waveRing);
+    [1.65, 5.1, 8.65].forEach((ry) => {
+      const waveRing = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.06, 14, 32).rotateX(Math.PI / 2), brassMat);
+      waveRing.position.set(px, ry, 0);
+      leviathansGate.add(waveRing);
+    });
 
-    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), cavernWallMat);
-    tCap.position.set(px, 8.7, 0);
-    tCap.castShadow = true;
-    leviathansGate.add(tCap);
-
-    // Sculpted Leviathan serpent finials curling outward
-    const sHorn = new THREE.Mesh(
-      new THREE.TorusGeometry(0.85, 0.12, 12, 24, Math.PI * 0.75),
-      brassMat
-    );
-    sHorn.position.set(px + (px > 0 ? 0.75 : -0.75), 9.6, 0);
-    sHorn.rotation.z = px > 0 ? -0.45 : 0.45;
+    // Twin sculpted sweeping Leviathan bronze crests
+    const sHorn = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.13, 14, 32, Math.PI * 0.88), brassMat);
+    sHorn.position.set(px + (px > 0 ? 1.05 : -1.05), 10.65, 0);
+    sHorn.rotation.z = px > 0 ? -0.55 : 0.55;
     leviathansGate.add(sHorn);
   });
 
-  const lLintel = new THREE.Mesh(gateLintelGeo, cavernWallMat);
-  lLintel.position.y = 9.35;
-  lLintel.castShadow = true;
-  leviathansGate.add(lLintel);
+  leviathansGate.add(buildEntablature(cavernWallMat, obsidianMat, 0x5adbe6));
+  leviathansGate.add(buildGateBrazier(0x5adbe6, -2.55, 2.35));
+  leviathansGate.add(buildGateBrazier(0x5adbe6, 2.55, 2.35));
 
-  const lBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 2), cyanCrystalMat);
-  lBeacon.position.set(0, 10.55, 0);
+  const lBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.54, 2), cyanCrystalMat);
+  lBeacon.position.set(0, 11.2, 0);
   leviathansGate.add(lBeacon);
-
   const lHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: textures.glowSprite,
       color: 0x5adbe6,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
-  lHalo.position.set(0, 10.55, 0);
-  lHalo.scale.set(3.5, 3.5, 1);
+  lHalo.position.set(0, 11.2, 0);
+  lHalo.scale.set(4.0, 4.0, 1);
   leviathansGate.add(lHalo);
   surfaceGroup.add(leviathansGate);
 
@@ -1923,48 +2054,43 @@ export function buildDualWorld(
   const summersGate = new THREE.Group();
   summersGate.position.set(0, SURFACE_Y, 42);
   summersGate.rotation.y = Math.PI;
-
-  const sumBase = new THREE.Mesh(gateBaseGeo, marbleGateMat);
-  sumBase.position.y = 0.27;
-  sumBase.castShadow = true;
-  sumBase.receiveShadow = true;
-  summersGate.add(sumBase);
+  summersGate.add(buildSteppedGateBase(marbleGateMat, limestoneMat));
 
   [-3.8, 3.8].forEach((px) => {
-    const col = new THREE.Mesh(gatePillarGeo, marbleGateMat);
-    col.position.set(px, 4.45, 0);
+    const col = new THREE.Mesh(gateSculptedColGeo, marbleGateMat);
+    col.position.set(px, 0.88, 0);
     col.castShadow = true;
     col.receiveShadow = true;
     summersGate.add(col);
 
-    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.065, 12, 32).rotateX(Math.PI / 2), brassMat);
-    goldRing.position.set(px, 1.2, 0);
-    summersGate.add(goldRing);
-
-    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), marbleGateMat);
-    tCap.position.set(px, 8.7, 0);
-    summersGate.add(tCap);
+    [1.65, 5.1, 8.65].forEach((ry) => {
+      const goldRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.055, 14, 32).rotateX(Math.PI / 2), brassMat);
+      goldRing.position.set(px, ry, 0);
+      summersGate.add(goldRing);
+    });
   });
 
-  const sumLintel = new THREE.Mesh(gateLintelGeo, marbleGateMat);
-  sumLintel.position.y = 9.35;
-  sumLintel.castShadow = true;
-  summersGate.add(sumLintel);
+  summersGate.add(buildEntablature(marbleGateMat, travertineMat, 0xffd982));
+  summersGate.add(buildGateBrazier(0xffd378, -2.55, 2.35));
+  summersGate.add(buildGateBrazier(0xffd378, 2.55, 2.35));
 
-  // Radiating golden sunburst rays on Summers Gate crest
+  // Radiating gilded solar corona crest above Summers Gate
   const sunCrest = new THREE.Group();
-  sunCrest.position.set(0, 10.3, 0);
-  for (let r = 0; r < 14; r++) {
-    const rAng = (r / 13) * Math.PI - Math.PI / 2;
-    const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 1.65, 8), brassMat);
-    ray.position.set(Math.sin(rAng) * 1.1, Math.cos(rAng) * 0.9, 0);
+  sunCrest.position.set(0, 10.75, 0);
+  const coronaRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.08, 16, 48), brassMat);
+  sunCrest.add(coronaRing);
+  for (let r = 0; r < 18; r++) {
+    const rAng = (r / 17) * Math.PI - Math.PI / 2;
+    const isMajor = r % 2 === 0;
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(isMajor ? 0.08 : 0.05, isMajor ? 1.85 : 1.15, 8), brassMat);
+    const rad = isMajor ? 1.72 : 1.38;
+    ray.position.set(Math.sin(rAng) * rad, Math.cos(rAng) * rad, 0);
     ray.rotation.z = -rAng;
     sunCrest.add(ray);
   }
   summersGate.add(sunCrest);
-
-  const sumBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 2), amberCrystalMat);
-  sumBeacon.position.set(0, 10.45, 0);
+  const sumBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.56, 2), amberCrystalMat);
+  sumBeacon.position.set(0, 10.75, 0);
   summersGate.add(sumBeacon);
   surfaceGroup.add(summersGate);
 
@@ -1972,77 +2098,101 @@ export function buildDualWorld(
   const tigersGate = new THREE.Group();
   tigersGate.position.set(-42, SURFACE_Y, 0);
   tigersGate.rotation.y = Math.PI / 2;
-
-  const tigBase = new THREE.Mesh(gateBaseGeo, obsidianMat);
-  tigBase.position.y = 0.27;
-  tigBase.castShadow = true;
-  tigBase.receiveShadow = true;
-  tigersGate.add(tigBase);
+  tigersGate.add(buildSteppedGateBase(obsidianMat, cinnabarMat));
 
   [-3.8, 3.8].forEach((px) => {
-    const col = new THREE.Mesh(gatePillarGeo, cinnabarMat);
-    col.position.set(px, 4.45, 0);
+    const col = new THREE.Mesh(gateSculptedColGeo, cinnabarMat);
+    col.position.set(px, 0.88, 0);
     col.castShadow = true;
     col.receiveShadow = true;
     tigersGate.add(col);
 
-    const oRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.07, 12, 32).rotateX(Math.PI / 2), obsidianMat);
-    oRing.position.set(px, 1.2, 0);
-    tigersGate.add(oRing);
-
-    const tCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 1.65), cinnabarMat);
-    tCap.position.set(px, 8.7, 0);
-    tigersGate.add(tCap);
+    [1.65, 5.1, 8.65].forEach((ry) => {
+      const oRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.06, 14, 32).rotateX(Math.PI / 2), brassMat);
+      oRing.position.set(px, ry, 0);
+      tigersGate.add(oRing);
+    });
   });
 
-  // Layered pagoda roof eaves with flared corners
-  const roofLow = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.55, 2.2), cinnabarMat);
-  roofLow.position.y = 9.35;
+  // Layered lacquered pagoda roof eaves with upturned bronze finials
+  const roofLow = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.48, 2.55), cinnabarMat);
+  roofLow.position.y = 9.55;
   roofLow.castShadow = true;
   tigersGate.add(roofLow);
 
-  const roofTop = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.4, 2.6), cinnabarMat);
-  roofTop.position.y = 9.85;
+  const roofMid = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.24, 2.85), obsidianMat);
+  roofMid.position.y = 9.92;
+  roofMid.castShadow = true;
+  tigersGate.add(roofMid);
+
+  const roofTop = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.34, 3.1), cinnabarMat);
+  roofTop.position.y = 10.22;
   roofTop.castShadow = true;
   tigersGate.add(roofTop);
 
-  [-5.8, 5.8].forEach((rx) => {
-    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.75, 8), brassMat);
-    finial.position.set(rx, 10.35, 0);
-    finial.rotation.z = rx > 0 ? -0.45 : 0.45;
-    tigersGate.add(finial);
+  [-6.2, 6.2].forEach((rx) => {
+    const horn = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.085, 12, 24, Math.PI * 0.65), brassMat);
+    horn.position.set(rx, 10.65, 0);
+    horn.rotation.z = rx > 0 ? -0.35 : Math.PI - 0.35;
+    tigersGate.add(horn);
   });
 
-  // Crouching guardian tiger figures flanking the approach
-  [-5.4, 5.4].forEach((tx) => {
-    const tigPed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 1.8), obsidianMat);
-    tigPed.position.set(tx, 0.6, 1.2);
+  tigersGate.add(buildGateBrazier(0xe8643c, -2.55, 2.35));
+  tigersGate.add(buildGateBrazier(0xe8643c, 2.55, 2.35));
+
+  // Sculpted crouching guardian tiger statues flanking the approach
+  [-5.6, 5.6].forEach((tx) => {
+    const tigPed = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.25, 2.0), obsidianMat);
+    tigPed.position.set(tx, 0.62, 1.45);
     tigPed.castShadow = true;
     tigersGate.add(tigPed);
 
-    const tigBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 1.35), cinnabarMat);
-    tigBody.position.set(tx, 1.45, 1.2);
-    tigBody.castShadow = true;
-    tigersGate.add(tigBody);
+    const tigCap = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 2.15), brassMat);
+    tigCap.position.set(tx, 1.28, 1.45);
+    tigersGate.add(tigCap);
 
-    const tigHead = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.65), obsidianMat);
-    tigHead.position.set(tx, 1.9, 1.75);
+    // Sculpted arched feline spine via TubeGeometry
+    const spineCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(tx, 1.62, 0.72),
+      new THREE.Vector3(tx, 1.88, 1.38),
+      new THREE.Vector3(tx, 1.98, 1.95),
+    ]);
+    const tigSpine = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 18, 0.34, 14, false), cinnabarMat);
+    tigSpine.castShadow = true;
+    tigersGate.add(tigSpine);
+
+    const tigTailCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(tx, 1.56, 0.62),
+      new THREE.Vector3(tx + (tx > 0 ? 0.25 : -0.25), 1.88, 0.42),
+      new THREE.Vector3(tx + (tx > 0 ? 0.1 : -0.1), 2.32, 0.56),
+    ]);
+    tigersGate.add(new THREE.Mesh(new THREE.TubeGeometry(tigTailCurve, 12, 0.06, 8, false), brassMat));
+
+    const tigHead = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 16), obsidianMat);
+    tigHead.position.set(tx, 2.08, 2.18);
+    tigHead.scale.set(1.0, 0.92, 1.18);
     tigHead.castShadow = true;
     tigersGate.add(tigHead);
+
+    [-0.18, 0.18].forEach((ex) => {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 8), brassMat);
+      ear.position.set(tx + ex, 2.38, 2.1);
+      tigersGate.add(ear);
+    });
   });
 
   const tigBeacon = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.48, 2),
+    new THREE.OctahedronGeometry(0.50, 2),
     new THREE.MeshPhysicalMaterial({
       color: 0xe65538,
       emissive: 0xd63518,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: 1.65,
       roughness: 0.1,
       metalness: 0.2,
       clearcoat: 1.0,
     })
   );
-  tigBeacon.position.set(0, 10.6, 0);
+  tigBeacon.position.set(0, 11.2, 0);
   tigersGate.add(tigBeacon);
   surfaceGroup.add(tigersGate);
 

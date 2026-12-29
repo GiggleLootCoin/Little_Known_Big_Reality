@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { ArtTexturePack, generateArtTextures } from './artTextures';
 import realWoodUrl from '../assets/images/tex_real_wood_1798321052711.jpg';
-import realStoneUrl from '../assets/images/tex_real_stone_1798321051905.jpg';
-import realMeadowUrl from '../assets/images/tex_real_meadow_1798321054365.jpg';
-import realBarkUrl from '../assets/images/tex_real_bark_1798321053845.jpg';
-import skyPanoramaUrl from '../assets/images/tex_sky_panorama_1798321054342.jpg';
+import realStoneUrl from '../assets/images/tex_ultra_limestone_1798541884889.jpg';
+import realMeadowUrl from '../assets/images/tex_ultra_meadow_1798541885965.jpg';
+import realBarkUrl from '../assets/images/tex_ultra_bark_1798541887150.jpg';
+import realMarbleUrl from '../assets/images/tex_ultra_marble_1798541886482.jpg';
+import skyPanoramaUrl from '../assets/images/tex_ultra_sky_panorama_1798541883769.jpg';
 
 export interface ProceduralTexturePack {
   limestoneMap: THREE.CanvasTexture;
@@ -14,6 +15,10 @@ export interface ProceduralTexturePack {
   travertineMap: THREE.CanvasTexture;
   travertineNormal: THREE.CanvasTexture;
   travertineRoughness: THREE.CanvasTexture;
+
+  obsidianMarbleMap: THREE.CanvasTexture;
+  obsidianMarbleNormal: THREE.CanvasTexture;
+  obsidianMarbleRoughness: THREE.CanvasTexture;
 
   brassMap: THREE.CanvasTexture;
   brassNormal: THREE.CanvasTexture;
@@ -946,6 +951,19 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     ashlarCourses: 4,
   });
 
+  const obsidianMarble = createStoneSet(1024, maxAniso, {
+    baseRGB: [24, 28, 34],
+    veinRGB: [198, 162, 92],
+    darkRGB: [10, 12, 16],
+    bandFactor: 0.42,
+    roughMin: 0.14,
+    roughMax: 0.42,
+    normalStrength: 2.2,
+    seed: 91,
+    tileRepeat: 2,
+    ashlarCourses: 1,
+  });
+
   const glacialIce = createGlacialIceSet(512, maxAniso);
   const woodPlank = createWoodPlankSet(512, maxAniso);
   const walnutWood = createWoodPlankSet(512, maxAniso);
@@ -1095,11 +1113,11 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
   const groundRoughness = configureDataTex(new THREE.CanvasTexture(gRoughC), maxAniso, 58);
   const groundNormal = configureDataTex(buildNormalFromHeight(gHeight, gSize, 3.2), maxAniso, 58);
 
-  // Photorealistic 360 sky panorama dome map
+  // Photorealistic 360 sky panorama dome map (MirroredRepeat eliminates horizontal seam!)
   const skyLoader = new THREE.TextureLoader();
   const skyPanoramaMap = skyLoader.load(skyPanoramaUrl);
   skyPanoramaMap.colorSpace = THREE.SRGBColorSpace;
-  skyPanoramaMap.wrapS = THREE.RepeatWrapping;
+  skyPanoramaMap.wrapS = THREE.MirroredRepeatWrapping;
   skyPanoramaMap.wrapT = THREE.ClampToEdgeWrapping;
   skyPanoramaMap.anisotropy = maxAniso;
 
@@ -1117,35 +1135,46 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     },
   ]);
   applyPhotoPbrToCanvasSet(realBarkUrl, [
-    { albedo: bark.map, normal: bark.normal, normalStrength: 3.8 },
+    { albedo: bark.map, normal: bark.normal, normalStrength: 4.2 },
+  ]);
+  applyPhotoPbrToCanvasSet(realMarbleUrl, [
+    {
+      albedo: obsidianMarble.map,
+      normal: obsidianMarble.normal,
+      roughness: obsidianMarble.roughness,
+      tint: [0.95, 0.94, 0.92],
+      normalStrength: 2.4,
+      roughMin: 0.14,
+      roughMax: 0.44,
+    },
+    {
+      albedo: cavernWall.map,
+      normal: cavernWall.normal,
+      roughness: cavernWall.roughness,
+      tint: [0.68, 0.78, 0.96],
+      normalStrength: 3.4,
+      roughMin: 0.24,
+      roughMax: 0.62,
+    },
   ]);
   applyPhotoPbrToCanvasSet(realStoneUrl, [
     {
       albedo: limestone.map,
       normal: limestone.normal,
       roughness: limestone.roughness,
-      tint: [0.88, 0.85, 0.8],
-      normalStrength: 3.4,
-      roughMin: 0.48,
-      roughMax: 0.82,
+      tint: [0.96, 0.93, 0.88],
+      normalStrength: 3.2,
+      roughMin: 0.44,
+      roughMax: 0.78,
     },
     {
       albedo: travertine.map,
       normal: travertine.normal,
       roughness: travertine.roughness,
-      tint: [0.92, 0.84, 0.72],
-      normalStrength: 3.6,
-      roughMin: 0.46,
-      roughMax: 0.84,
-    },
-    {
-      albedo: cavernWall.map,
-      normal: cavernWall.normal,
-      roughness: cavernWall.roughness,
-      tint: [0.34, 0.4, 0.5],
-      normalStrength: 3.8,
-      roughMin: 0.22,
-      roughMax: 0.68,
+      tint: [0.95, 0.88, 0.78],
+      normalStrength: 3.5,
+      roughMin: 0.42,
+      roughMax: 0.80,
     },
   ]);
   applyPhotoPbrToCanvasSet(realMeadowUrl, [
@@ -1153,8 +1182,8 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
       albedo: groundMap,
       normal: groundNormal,
       roughness: groundRoughness,
-      tint: [0.82, 0.86, 0.78],
-      normalStrength: 3.6,
+      tint: [0.88, 0.90, 0.82],
+      normalStrength: 3.8,
       roughMin: 0.72,
       roughMax: 0.96,
     },
@@ -1167,6 +1196,9 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     travertine.map,
     travertine.normal,
     travertine.roughness,
+    obsidianMarble.map,
+    obsidianMarble.normal,
+    obsidianMarble.roughness,
     brass.map,
     brass.normal,
     brass.roughness,
@@ -1209,6 +1241,9 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     travertineMap: travertine.map,
     travertineNormal: travertine.normal,
     travertineRoughness: travertine.roughness,
+    obsidianMarbleMap: obsidianMarble.map,
+    obsidianMarbleNormal: obsidianMarble.normal,
+    obsidianMarbleRoughness: obsidianMarble.roughness,
     brassMap: brass.map,
     brassNormal: brass.normal,
     brassRoughness: brass.roughness,
