@@ -95,10 +95,10 @@ const SURFACE_SKY_HOR = new THREE.Color(0xdfb282);
 const CINEMATIC_GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.28 },
-    uContrast: { value: 1.055 },
+    uVignette: { value: 0.0 },
+    uContrast: { value: 1.045 },
     uSaturation: { value: 1.08 },
-    uWarmth: { value: 0.025 },
+    uWarmth: { value: 0.015 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -456,8 +456,8 @@ export class SanctuaryEngine {
 
       this.scene = new THREE.Scene();
       this.scene.background = SURFACE_SKY_BG.clone();
-      // Subtle atmospheric perspective blends distant horizons seamlessly while keeping foreground razor-sharp
-      this.scene.fog = new THREE.FogExp2(0x8ea7c4, 0.0026);
+      // Zero atmospheric fog/haze anywhere in the world for a crystal-clear view
+      this.scene.fog = null;
 
       this.camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 420);
       this.camera.position.set(0, 4.0, 15.8);
@@ -593,14 +593,14 @@ export class SanctuaryEngine {
           );
           this.composer = new EffectComposer(this.renderer, rt);
           this.composer.addPass(new RenderPass(this.scene, this.camera));
-          // Balanced HDR bloom so elemental gates, summit beacon, candle flames, and golden inlays glow richly
+          // Keep bloom disabled by default so the world stays crisp and completely free of haze
           this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-            0.28,
-            0.62,
-            0.80
+            0.0,
+            0.22,
+            1.0
           );
-          this.bloomPass.enabled = true;
+          this.bloomPass.enabled = false;
           this.composer.addPass(this.bloomPass);
           const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
           this.composer.addPass(gradePass);
@@ -1939,10 +1939,10 @@ export class SanctuaryEngine {
       sg.rotation.y += Math.sin(t * 0.5 + phase) * 0.002;
     }
 
-    this.world.surfaceDust.rotation.y = t * 0.018;
-    this.world.hiddenDust.rotation.y = -t * 0.022;
-    this.world.extraDustClouds.forEach((d, idx) => {
-      d.rotation.y = t * (idx % 2 === 0 ? 0.016 : -0.018);
+    this.world.surfaceDust.visible = false;
+    this.world.hiddenDust.visible = false;
+    this.world.extraDustClouds.forEach((d) => {
+      d.visible = false;
     });
     this.world.archPortalLight.intensity = 7.8 + Math.sin(t * 1.4) * 1.6 + this.finaleIntensity * 6;
 
@@ -2191,14 +2191,17 @@ export class SanctuaryEngine {
     const meta = REALM_META[this.realm];
     const rate = 3.6;
 
-    // Smooth aerial perspective fog blended per realm
-    const targetFogDensity = meta.fogDensity > 0 ? meta.fogDensity : 0.0018;
-    if (!(this.scene.fog instanceof THREE.FogExp2)) {
-      this.scene.fog = new THREE.FogExp2(meta.fogColor, targetFogDensity);
-    } else {
-      _colorA.setHex(meta.fogColor);
-      this.scene.fog.color.lerp(_colorA, Math.min(1, dt * rate));
-      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFogDensity, rate, dt);
+    // Keep every realm completely clear of atmospheric fog/haze
+    if (meta.fogDensity > 0) {
+      if (!(this.scene.fog instanceof THREE.FogExp2)) {
+        this.scene.fog = new THREE.FogExp2(meta.fogColor, meta.fogDensity);
+      } else {
+        _colorA.setHex(meta.fogColor);
+        this.scene.fog.color.lerp(_colorA, Math.min(1, dt * rate));
+        this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, meta.fogDensity, rate, dt);
+      }
+    } else if (this.scene.fog !== null) {
+      this.scene.fog = null;
     }
 
     if (this.scene.background instanceof THREE.Color) {

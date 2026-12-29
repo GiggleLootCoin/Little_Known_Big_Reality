@@ -260,7 +260,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     spawnYaw: 0,
     maxRadius: 54,
     fogColor: 0x8ea7c4,
-    fogDensity: 0.0028,
+    fogDensity: 0,
     bgColor: 0x5c80a8,
     skyTop: 0x0e2a54,
     skyMid: 0x3b6fa2,
@@ -276,7 +276,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#e8c98a',
     isDarkTheme: false,
     exposure: 1.1,
-    bloomStrength: 0.28,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Cymatics and how sound patterns shape living water and stone courtyards',
@@ -311,7 +311,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#67dde8',
     isDarkTheme: true,
     exposure: 1.16,
-    bloomStrength: 0.38,
+    bloomStrength: 0,
     hasSkyDome: false,
     libraryTopics: [
       'The living Akashic field and how collective memory is consulted calmly',
@@ -346,7 +346,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#7be8f8',
     isDarkTheme: false,
     exposure: 1.06,
-    bloomStrength: 0.3,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'The Sentinels Gate and Leviathan Gate navigation logs across tranquil outer seas',
@@ -381,7 +381,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#62e0ec',
     isDarkTheme: false,
     exposure: 1.08,
-    bloomStrength: 0.32,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Orichalcum bronze-gold metallurgy and concentric water canal harmonics',
@@ -416,7 +416,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#f0b865',
     isDarkTheme: false,
     exposure: 1.06,
-    bloomStrength: 0.3,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Resonant copper domes, mercury-free brass spires, and radiant atmospheric energy',
@@ -451,7 +451,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#f0a69c',
     isDarkTheme: false,
     exposure: 1.08,
-    bloomStrength: 0.32,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Un-aging cellular harmony, breath rhythm, and the memory held inside DNA',
@@ -486,7 +486,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#e68c64',
     isDarkTheme: false,
     exposure: 1.06,
-    bloomStrength: 0.28,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Internal Qi cultivation, dantian breath circulation, and motionless mind clarity',
@@ -521,7 +521,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     accentHex: '#f5c768',
     isDarkTheme: false,
     exposure: 1.08,
-    bloomStrength: 0.3,
+    bloomStrength: 0,
     hasSkyDome: true,
     libraryTopics: [
       'Imhotep and King Tutankhamun’s acoustic limestone healing chambers',

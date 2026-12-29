@@ -92,17 +92,32 @@ export const CinematicLoader: React.FC<CinematicLoaderProps> = ({
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = 'lighter';
 
-      // Match the centered cover-fitted artwork box for portal aura alignment
-      const boxSize = Math.max(width, height) * 0.92;
-      const boxX = (width - boxSize) * 0.5;
-      const boxY = (height - boxSize) * 0.5;
+      // Match the exact fitted artwork box so portal glows and summit beam stay aligned at every aspect ratio
+      const imgAspect = 720 / 714;
+      const isWide = width >= 640;
+      const padX = isWide ? 16 : 6;
+      const padTop = isWide ? 12 : 12;
+      const padBottom = isWide ? 104 : 112;
+      const availW = Math.max(1, width - padX * 2);
+      const availH = Math.max(1, height - padTop - padBottom);
+      let boxW = availW;
+      let boxH = availH;
+      if (availW / availH > imgAspect) {
+        boxH = availH;
+        boxW = availH * imgAspect;
+      } else {
+        boxW = availW;
+        boxH = availW / imgAspect;
+      }
+      const boxX = padX + (availW - boxW) * 0.5;
+      const boxY = padTop + (availH - boxH) * 0.5;
 
       // Subtle breathing elemental glows over the four portals + mountain peak halo
       for (const pg of PORTAL_GLOWS) {
         const pulse = 0.5 + 0.5 * Math.sin(t * pg.speed + pg.phase);
-        const gx = boxX + pg.u * boxSize;
-        const gy = boxY + pg.v * boxSize;
-        const gr = pg.radius * boxSize * (0.9 + pulse * 0.2);
+        const gx = boxX + pg.u * boxW;
+        const gy = boxY + pg.v * boxH;
+        const gr = pg.radius * Math.min(boxW, boxH) * (0.9 + pulse * 0.2);
         const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
         g.addColorStop(0, `rgba(${pg.color}, ${0.22 + pulse * 0.18})`);
         g.addColorStop(0.45, `rgba(${pg.color}, ${0.07 + pulse * 0.06})`);
@@ -114,11 +129,11 @@ export const CinematicLoader: React.FC<CinematicLoaderProps> = ({
       }
 
       // Radiant vertical beacon shimmer from the central mountain citadel summit
-      const beamX = width * 0.5;
-      const beamTopY = boxY + boxSize * 0.0;
-      const beamBotY = boxY + boxSize * 0.36;
+      const beamX = boxX + boxW * 0.5;
+      const beamTopY = Math.max(0, boxY - 12);
+      const beamBotY = boxY + boxH * 0.34;
       const beamPulse = 0.72 + 0.28 * Math.sin(t * 2.1);
-      const beamW = 28 + 14 * beamPulse;
+      const beamW = Math.max(18, boxW * 0.04) + Math.max(8, boxW * 0.02) * beamPulse;
       const beamGrad = ctx.createLinearGradient(beamX - beamW, 0, beamX + beamW, 0);
       beamGrad.addColorStop(0, 'rgba(255, 232, 168, 0)');
       beamGrad.addColorStop(0.5, `rgba(255, 245, 210, ${0.26 * beamPulse})`);
@@ -189,22 +204,27 @@ export const CinematicLoader: React.FC<CinematicLoaderProps> = ({
       }`}
       aria-label="Loading Little Known Big Reality"
     >
-      {/* Layer 1: Full-bleed edge-to-edge ambient blurred-style artwork fill (eliminates black bars on wide or tall screens) */}
+      {/* Layer 1: Full-bleed edge-to-edge softly blurred ambient fill (eliminates harsh black bars) */}
       <img
         src={lkbrKeyartUrl}
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover scale-125 opacity-60 animate-lkbr-bg-drift"
-        style={{ filter: 'saturate(1.25) brightness(0.68)' }}
+        className="absolute inset-0 w-full h-full object-cover scale-125 opacity-65 animate-lkbr-bg-drift"
+        style={{ filter: 'blur(20px) saturate(1.3) brightness(0.54)' }}
       />
 
-      {/* Layer 2: Crisp animated Ken Burns full-screen hero artwork */}
-      <img
-        src={lkbrKeyartUrl}
-        alt="Little Known Big Reality"
-        className="absolute inset-0 w-full h-full object-cover object-center animate-lkbr-kenburns"
-        style={{ filter: 'contrast(1.06) saturate(1.12)' }}
-      />
+      {/* Layer 2: Full uncropped animated hero artwork sized to fit above the golden loading bar */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-[6px] sm:px-4 pt-3 pb-[112px] sm:pb-[104px]">
+        <img
+          src={lkbrKeyartUrl}
+          alt="Little Known Big Reality"
+          className="max-w-full max-h-full w-auto h-auto object-contain rounded-md animate-lkbr-kenburns"
+          style={{
+            filter: 'contrast(1.06) saturate(1.12)',
+            boxShadow: '0 0 64px rgba(0, 0, 0, 0.78), 0 0 32px rgba(255, 196, 86, 0.16)',
+          }}
+        />
+      </div>
 
       {/* Layer 3: Subtle bottom/edge atmospheric scrims so the magical golden loading bar pops */}
       <div
@@ -212,7 +232,7 @@ export const CinematicLoader: React.FC<CinematicLoaderProps> = ({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 42%, rgba(0,0,0,0) 38%, rgba(4,6,12,0.58) 100%), linear-gradient(180deg, rgba(4,6,12,0.34) 0%, rgba(4,6,12,0) 22%, rgba(4,6,12,0) 62%, rgba(4,6,12,0.88) 100%)',
+            'radial-gradient(circle at 50% 42%, rgba(0,0,0,0) 44%, rgba(4,6,12,0.52) 100%), linear-gradient(180deg, rgba(4,6,12,0.28) 0%, rgba(4,6,12,0) 18%, rgba(4,6,12,0) 68%, rgba(4,6,12,0.86) 100%)',
         }}
       />
 
