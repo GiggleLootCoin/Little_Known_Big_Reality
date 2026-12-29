@@ -159,7 +159,7 @@ interface BurstParticle {
 }
 
 function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(260, 48, 28);
+  const geo = new THREE.SphereGeometry(280, 56, 32);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -169,9 +169,9 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       uMid: { value: SURFACE_SKY_MID.clone() },
       uHorizon: { value: SURFACE_SKY_HOR.clone() },
       uSunDir: { value: new THREE.Vector3(0.55, 0.34, -0.58).normalize() },
-      uSunGlow: { value: new THREE.Color(0xffe6b8) },
+      uSunGlow: { value: new THREE.Color(0xffe9be) },
       uEraTint: { value: new THREE.Color(0xffffff) },
-      uStarIntensity: { value: 0.85 },
+      uStarIntensity: { value: 0.35 },
       uSkyTex: { value: skyTex || null },
       uHasSkyTex: { value: skyTex ? 1.0 : 0.0 },
     },
@@ -216,9 +216,9 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
         float v = 0.0;
         float a = 0.5;
         mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
           v += a * noise2(p);
-          p = rot * p * 2.04 + vec2(11.3, 7.7);
+          p = rot * p * 2.03 + vec2(11.3, 7.7);
           a *= 0.5;
         }
         return v;
@@ -227,62 +227,158 @@ function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
-        col = mix(col, uTop, smoothstep(0.22, 0.86, h));
+        // Clean azure zenith down to crisp sunlit horizon (no murky haze wash)
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
+        col = mix(col, uTop, smoothstep(0.24, 0.82, h));
 
-        // Sample high-resolution 360 panoramic golden-hour sky texture around horizon band
+        // Sample strictly the UPPER sky half (v: 0.515..0.985) of the cumulus panorama so clouds never flip
         if (uHasSkyTex > 0.5) {
           float az = atan(d.z, d.x) / 6.2831853 + 0.5;
-          // Stretch mirrored repeat across full circle for seamless horizon
-          vec2 pUv = vec2(az * 2.0 + uTime * 0.00035, clamp(d.y * 1.12 + 0.10, 0.02, 0.98));
+          float panoV = 0.515 + clamp(d.y * 0.46, 0.0, 0.465);
+          vec2 pUv = vec2(az * 2.0 + uTime * 0.0018, panoV);
           vec3 pano = texture2D(uSkyTex, pUv).rgb;
-          float panoWeight = smoothstep(-0.06, 0.05, d.y) * smoothstep(0.92, 0.18, d.y);
-          vec3 tintedPano = pano * mix(vec3(1.0), mix(uHorizon, uMid, clamp(d.y * 1.6, 0.0, 1.0)) * 1.15, 0.30);
-          col = mix(col, tintedPano, panoWeight * 0.78);
+          float panoWeight = smoothstep(-0.04, 0.06, d.y) * smoothstep(0.95, 0.28, d.y);
+          vec3 tintedPano = pano * mix(vec3(1.0), mix(uHorizon, uMid, clamp(d.y * 1.4, 0.0, 1.0)) * 1.18, 0.22);
+          col = mix(col, tintedPano, panoWeight * 0.84);
         }
 
-        // Delicate high-zenith evening stars fading naturally near golden horizon
-        if (uStarIntensity > 0.02 && d.y > 0.18) {
+        // Subtle high-zenith evening stars only when darkness/twilight calls for them
+        if (uStarIntensity > 0.05 && d.y > 0.26) {
           vec2 starUv = vec2(atan(d.z, d.x) * 52.0, d.y * 104.0);
           vec2 cell = floor(starUv);
           vec2 f = fract(starUv) - 0.5;
           float rnd = hash21(cell);
-          if (rnd > 0.87) {
+          if (rnd > 0.89) {
             vec2 offset = vec2(hash21(cell + 17.3) - 0.5, hash21(cell + 43.1) - 0.5) * 0.65;
             float dist = length(f - offset);
             float twinkle = 0.72 + 0.28 * sin(uTime * (2.0 + rnd * 3.0) + rnd * 40.0);
-            float star = smoothstep(0.14, 0.0, dist) * twinkle * smoothstep(0.22, 0.58, d.y);
-            vec3 starCol = mix(vec3(0.82, 0.91, 1.0), vec3(1.0, 0.93, 0.80), fract(rnd * 13.7));
-            col += starCol * star * uStarIntensity * 0.75;
+            float star = smoothstep(0.13, 0.0, dist) * twinkle * smoothstep(0.28, 0.62, d.y);
+            vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.94, 0.82), fract(rnd * 13.7));
+            col += starCol * star * uStarIntensity * 0.55;
           }
         }
 
-        // Soft drifting backlit high-altitude cirrus wisps
-        if (d.y > 0.08) {
-          vec2 cloudUv = d.xz / (d.y + 0.22) * 1.35;
-          cloudUv += vec2(uTime * 0.009, uTime * 0.003);
-          float baseNoise = fbm(cloudUv);
-          float detail = fbm(cloudUv * 2.4 - vec2(uTime * 0.013, 0.0));
-          float cloudDensity = smoothstep(0.58, 0.86, baseNoise * 0.72 + detail * 0.28);
-          float altitudeMask = smoothstep(0.12, 0.36, d.y) * smoothstep(0.96, 0.55, d.y);
-          float cloudMask = cloudDensity * altitudeMask;
+        float sunAlign = max(dot(d, uSunDir), 0.0);
 
-          float sunAlign = max(dot(d, uSunDir), 0.0);
-          vec3 cloudShadow = mix(uMid * 0.92, vec3(0.46, 0.54, 0.68), 0.45);
-          vec3 cloudLit = mix(vec3(1.0, 0.94, 0.86), uSunGlow * 1.15, pow(sunAlign, 2.5) * 0.65);
-          float shade = smoothstep(0.32, 0.84, detail);
-          vec3 cloudCol = mix(cloudShadow, cloudLit, shade);
-          col = mix(col, cloudCol, cloudMask * 0.34);
+        // Dual drifting volumetric cloud decks (crisp sunlit cream tops, cool slate-blue shadowed undersides)
+        if (d.y > 0.05) {
+          float altMask = smoothstep(0.05, 0.20, d.y) * smoothstep(0.99, 0.72, d.y);
+
+          // Deck 1: lower bold fair-weather cumulus sweeping steadily across the sky
+          vec2 cUv1 = (d.xz / (d.y + 0.24)) * 0.92 + vec2(uTime * 0.019, uTime * 0.005);
+          float cShape1 = fbm(cUv1);
+          float cBillow1 = fbm(cUv1 * 2.25 - vec2(uTime * 0.007, 0.0));
+          float density1 = smoothstep(0.49, 0.74, cShape1 * 0.68 + cBillow1 * 0.32);
+          float litShift1 = fbm(cUv1 + normalize(uSunDir.xz + vec2(0.001)) * 0.11);
+          float rimLight1 = smoothstep(0.32, 0.82, litShift1);
+          vec3 cShadow1 = mix(vec3(0.56, 0.66, 0.78), uMid * 0.88, 0.38);
+          vec3 cTop1 = mix(vec3(0.98, 0.97, 0.94), uSunGlow * 1.12, pow(sunAlign, 2.2) * 0.55);
+          vec3 cCol1 = mix(cShadow1, cTop1, clamp(rimLight1 * 0.78 + cBillow1 * 0.28, 0.0, 1.0));
+          col = mix(col, cCol1, density1 * altMask * 0.66);
+
+          // Deck 2: higher faster wispy cirrus catching golden sunlight
+          vec2 cUv2 = (d.xz / (d.y + 0.16)) * 1.75 + vec2(uTime * 0.032, -uTime * 0.008);
+          float cShape2 = fbm(cUv2);
+          float cDetail2 = fbm(cUv2 * 2.8 + vec2(uTime * 0.011, 0.0));
+          float density2 = smoothstep(0.58, 0.86, cShape2 * 0.62 + cDetail2 * 0.38);
+          vec3 cCol2 = mix(vec3(0.86, 0.91, 0.97), uSunGlow * 1.08, pow(sunAlign, 2.5) * 0.55);
+          col = mix(col, cCol2, density2 * altMask * 0.34);
         }
 
-        float sunAmt = max(dot(d, uSunDir), 0.0);
-        col += uSunGlow * (pow(sunAmt, 12.0) * 0.14 + pow(sunAmt, 48.0) * 0.22 + pow(sunAmt, 320.0) * 1.25);
+        // Crisp solar disc + subtle clear-sky corona
+        col += uSunGlow * (pow(sunAlign, 18.0) * 0.14 + pow(sunAlign, 72.0) * 0.26 + pow(sunAlign, 380.0) * 1.35);
         col *= uEraTint;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   return new THREE.Mesh(geo, mat);
+}
+
+interface DriftingCloud {
+  group: THREE.Group;
+  speed: number;
+  baseX: number;
+  baseZ: number;
+  baseY: number;
+  span: number;
+}
+
+function createDriftingClouds(): { group: THREE.Group; clouds: DriftingCloud[] } {
+  const group = new THREE.Group();
+  const clouds: DriftingCloud[] = [];
+
+  // Shared sculpted puff geometry tinted warm cream on top & cool blue-grey underneath (zero haze/fog!)
+  const puffGeo = new THREE.SphereGeometry(1, 14, 12);
+  const posAttr = puffGeo.attributes.position;
+  const colArr = new Float32Array(posAttr.count * 3);
+  const cTop = new THREE.Color(0xfffaf0);
+  const cBot = new THREE.Color(0xa6b9cf);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < posAttr.count; i++) {
+    const ny = THREE.MathUtils.clamp((posAttr.getY(i) + 1) * 0.5, 0, 1);
+    const smoothT = ny * ny * (3 - 2 * ny);
+    tmp.copy(cBot).lerp(cTop, smoothT);
+    colArr[i * 3] = tmp.r;
+    colArr[i * 3 + 1] = tmp.g;
+    colArr[i * 3 + 2] = tmp.b;
+  }
+  puffGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+
+  const cloudMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    emissive: new THREE.Color(0x3a4a5e),
+    emissiveIntensity: 0.22,
+  });
+
+  const rnd = (seed: number) => {
+    const x = Math.sin(seed * 91.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  const count = 18;
+  for (let i = 0; i < count; i++) {
+    const cg = new THREE.Group();
+    const puffs = 5 + (i % 4);
+    const scaleBase = 1.0 + rnd(i * 13 + 3) * 0.95;
+
+    for (let p = 0; p < puffs; p++) {
+      const puff = new THREE.Mesh(puffGeo, cloudMat);
+      const t = (p / Math.max(1, puffs - 1)) - 0.5;
+      const sx = (4.2 + rnd(i * 31 + p * 7) * 3.8) * scaleBase;
+      const sy = (1.6 + rnd(i * 37 + p * 11) * 1.9 + (1 - Math.abs(t) * 1.5) * 1.1) * scaleBase;
+      const sz = (3.4 + rnd(i * 41 + p * 5) * 2.8) * scaleBase;
+      puff.scale.set(sx, sy, sz);
+      puff.position.set(
+        t * 14.5 * scaleBase + (rnd(i * 19 + p) - 0.5) * 3.0,
+        (1 - Math.abs(t) * 1.4) * 1.5 * scaleBase + (rnd(i * 23 + p) - 0.5) * 0.8,
+        (rnd(i * 29 + p) - 0.5) * 4.5 * scaleBase
+      );
+      cg.add(puff);
+    }
+
+    const angle = (i / count) * Math.PI * 2 + rnd(i * 7) * 0.35;
+    const dist = 42 + rnd(i * 17 + 5) * 115;
+    const baseX = Math.cos(angle) * dist;
+    const baseZ = Math.sin(angle) * dist;
+    const baseY = 44 + rnd(i * 43 + 9) * 28;
+    cg.position.set(baseX, baseY, baseZ);
+    cg.rotation.y = rnd(i * 53) * Math.PI * 2;
+    group.add(cg);
+
+    clouds.push({
+      group: cg,
+      speed: 1.15 + rnd(i * 61 + 2) * 1.65,
+      baseX,
+      baseZ,
+      baseY,
+      span: 195,
+    });
+  }
+
+  return { group, clouds };
 }
 
 export class SanctuaryEngine {
@@ -294,6 +390,8 @@ export class SanctuaryEngine {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private skyDome!: THREE.Mesh;
+  private cloudGroup!: THREE.Group;
+  private driftingClouds: DriftingCloud[] = [];
 
   private textures!: ProceduralTexturePack;
   private world!: WorldRefs;
@@ -466,7 +564,7 @@ export class SanctuaryEngine {
       this.callbacks.onLoadProgress?.(28, 'Baking studio environment lighting');
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.62;
+      this.scene.environmentIntensity = 0.78;
       pmrem.dispose();
 
       this.callbacks.onLoadProgress?.(46, 'Synthesizing high-resolution stone, flora & sky maps');
@@ -476,29 +574,34 @@ export class SanctuaryEngine {
       this.skyDome = createSkyDome(this.textures.skyPanoramaMap);
       this.scene.add(this.skyDome);
 
-      this.hemiLight = new THREE.HemisphereLight(0x9ec4ea, 0x5e4c36, 0.62);
+      const cloudLayer = createDriftingClouds();
+      this.cloudGroup = cloudLayer.group;
+      this.driftingClouds = cloudLayer.clouds;
+      this.scene.add(this.cloudGroup);
+
+      this.hemiLight = new THREE.HemisphereLight(0xaad0f5, 0x68563f, 0.72);
       this.scene.add(this.hemiLight);
 
       // Expanded golden-hour shadow frustum covers courtyard + all 4 monumental gates cleanly
       const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
-      this.sunLight = new THREE.DirectionalLight(0xffd7a1, 2.95);
-      this.sunLight.position.set(36, 26, -34);
+      this.sunLight = new THREE.DirectionalLight(0xffe0ad, 3.15);
+      this.sunLight.position.set(38, 28, -32);
       this.sunLight.castShadow = !this.isSoftwareGl;
       this.sunLight.shadow.mapSize.width = maxShadowSize;
       this.sunLight.shadow.mapSize.height = maxShadowSize;
       this.sunLight.shadow.camera.near = 4;
-      this.sunLight.shadow.camera.far = 148;
-      this.sunLight.shadow.camera.left = -54;
-      this.sunLight.shadow.camera.right = 54;
-      this.sunLight.shadow.camera.top = 54;
-      this.sunLight.shadow.camera.bottom = -54;
-      this.sunLight.shadow.bias = -0.00022;
-      this.sunLight.shadow.normalBias = 0.025;
-      this.sunLight.shadow.radius = 2.6;
+      this.sunLight.shadow.camera.far = 152;
+      this.sunLight.shadow.camera.left = -56;
+      this.sunLight.shadow.camera.right = 56;
+      this.sunLight.shadow.camera.top = 56;
+      this.sunLight.shadow.camera.bottom = -56;
+      this.sunLight.shadow.bias = -0.0002;
+      this.sunLight.shadow.normalBias = 0.022;
+      this.sunLight.shadow.radius = 2.4;
       this.scene.add(this.sunLight);
 
-      this.rimLight = new THREE.DirectionalLight(0xaad2f2, 0.72);
-      this.rimLight.position.set(-24, 16, 28);
+      this.rimLight = new THREE.DirectionalLight(0xbadbff, 0.86);
+      this.rimLight.position.set(-24, 18, 28);
       this.scene.add(this.rimLight);
 
       const hCyan1 = new THREE.PointLight(0x5adbe6, 26, 38, 1.45);
@@ -1871,6 +1974,16 @@ export class SanctuaryEngine {
     const skyMat = this.skyDome.material as THREE.ShaderMaterial;
     if (skyMat?.uniforms?.uTime) skyMat.uniforms.uTime.value = t;
 
+    // 3D drifting parallax cumulus clouds moving across outdoor realms
+    if (this.cloudGroup && this.cloudGroup.visible) {
+      for (const c of this.driftingClouds) {
+        const span2 = c.span * 2;
+        const rawX = c.baseX + t * c.speed;
+        const wrappedX = ((((rawX + c.span) % span2) + span2) % span2) - c.span;
+        c.group.position.set(wrappedX, c.baseY + Math.sin(t * 0.12 + c.baseZ * 0.05) * 0.85, c.baseZ);
+      }
+    }
+
     this.world.veilUniforms.uTime.value = t;
     this.world.veilUniforms.uIntensity.value = 1 + this.finaleIntensity * 0.5;
     this.world.campfireUniforms.uTime.value = t;
@@ -1890,14 +2003,18 @@ export class SanctuaryEngine {
         const ang = t * w.speed + w.phase;
         const nextX = w.center.x + Math.cos(ang) * w.radius;
         const nextZ = w.center.z + Math.sin(ang) * w.radius;
-        const nextY = w.baseY + Math.sin(t * 0.75 + w.phase) * 0.9;
+        const nextY = w.baseY + Math.sin(t * 0.65 + w.phase) * 1.35 + Math.cos(ang * 2.0) * 0.55;
         w.group.position.set(nextX, nextY, nextZ);
         w.group.rotation.y = -ang;
-        w.group.rotation.z = 0.16;
-        const flapCycle = Math.sin(t * 0.9 + w.phase);
-        const flapAmp = flapCycle > 0.15 ? Math.sin(t * 7.8 + w.phase) * 0.52 : Math.sin(t * 1.6 + w.phase) * 0.08;
+        // Natural banking lean into circular thermal glide + subtle pitch during climbs
+        const pitchSlope = Math.cos(t * 0.65 + w.phase) * 0.09;
+        w.group.rotation.x = -pitchSlope;
+        w.group.rotation.z = 0.24 + Math.sin(t * 0.8 + w.phase) * 0.07;
+        const glideCycle = Math.sin(t * 0.72 + w.phase);
+        const flapAmp = glideCycle > 0.05 ? Math.sin(t * 7.2 + w.phase) * 0.56 : 0.1 + Math.sin(t * 1.4 + w.phase) * 0.06;
         if (w.wingL) w.wingL.rotation.z = flapAmp;
         if (w.wingR) w.wingR.rotation.z = -flapAmp;
+        if (w.tail) w.tail.rotation.x = Math.sin(t * 1.9 + w.phase) * 0.08;
       } else if (w.kind === 'butterfly') {
         const ang = t * w.speed + w.phase;
         w.group.position.set(
@@ -2210,6 +2327,9 @@ export class SanctuaryEngine {
     }
 
     this.skyDome.visible = meta.hasSkyDome;
+    if (this.cloudGroup) {
+      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme;
+    }
     const skyMat = this.skyDome.material as THREE.ShaderMaterial;
     if (skyMat?.uniforms?.uTop) {
       skyMat.uniforms.uTop.value.lerp(_colorA.setHex(meta.skyTop), Math.min(1, dt * rate));
@@ -2360,6 +2480,20 @@ export class SanctuaryEngine {
       this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     }
 
+    if (this.cloudGroup) {
+      const seenCloudGeo = new Set<THREE.BufferGeometry>();
+      const seenCloudMat = new Set<THREE.Material>();
+      this.cloudGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).geometry) seenCloudGeo.add((obj as THREE.Mesh).geometry);
+        const m = (obj as THREE.Mesh).material;
+        if (m) {
+          if (Array.isArray(m)) m.forEach((mm) => seenCloudMat.add(mm));
+          else seenCloudMat.add(m);
+        }
+      });
+      seenCloudGeo.forEach((g) => g.dispose());
+      seenCloudMat.forEach((m) => m.dispose());
+    }
     this.burstPool.forEach((p) => (p.mesh.material as THREE.SpriteMaterial).dispose());
     this.world?.dispose();
     this.textures?.disposeAll();

@@ -172,45 +172,74 @@ function createWaterMaterial(options: {
       varying vec2 vUv;
       varying float vWave;
 
+      float hash21w(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float voronoiCaustic(vec2 p) {
+        vec2 n = floor(p);
+        vec2 f = fract(p);
+        float minD = 1.0;
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            float h = hash21w(n + g);
+            vec2 o = vec2(0.5 + 0.4 * sin(uTime * 1.1 + h * 6.2831), 0.5 + 0.4 * cos(uTime * 0.9 + h * 6.2831));
+            float d = length(g + o - f);
+            minD = min(minD, d);
+          }
+        }
+        return pow(clamp(minD, 0.0, 1.0), 3.0);
+      }
+
       float waveHeight(vec2 p) {
         float d = length(p);
-        float h = sin(d * 3.1 - uTime * 1.35) * 0.025;
-        h += sin(p.x * 1.7 + p.y * 1.1 + uTime * 0.85) * 0.016;
-        h += cos(p.x * 0.9 - p.y * 2.2 - uTime * 0.64) * 0.013;
-        h += sin(d * 7.2 - uTime * 2.1) * 0.006;
+        float h = sin(d * 3.2 - uTime * 1.45) * 0.026;
+        h += sin(p.x * 1.9 + p.y * 1.2 + uTime * 0.95) * 0.017;
+        h += cos(p.x * 1.1 - p.y * 2.4 - uTime * 0.72) * 0.014;
+        h += sin(d * 7.8 - uTime * 2.3) * 0.007;
+        h += cos(p.x * 4.5 - p.y * 3.9 + uTime * 1.8) * 0.005;
         return h * uRipple;
       }
 
       void main() {
         vec2 p = vWorldPos.xz;
-        float eps = 0.08;
+        float eps = 0.07;
         float h0 = waveHeight(p);
         float hx = waveHeight(p + vec2(eps, 0.0));
         float hz = waveHeight(p + vec2(0.0, eps));
-        vec3 n = normalize(vec3((h0 - hx) * 1.8, 1.0, (h0 - hz) * 1.8));
+        vec3 n = normalize(vec3((h0 - hx) * 2.35, 1.0, (h0 - hz) * 2.35));
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
-        fresnel = clamp(fresnel * 0.95 + 0.12, 0.0, 1.0);
+        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.0);
+        fresnel = clamp(fresnel * 0.96 + 0.14, 0.0, 1.0);
 
         float dist = length(vUv - 0.5) * 2.0;
-        vec3 waterCol = mix(uDeep, uShallow, smoothstep(0.0, 1.0, dist * 0.85));
+        vec3 waterCol = mix(uDeep, uShallow, smoothstep(0.0, 1.0, dist * 0.88));
 
-        // Subtle caustic shimmer
-        float caust = pow(0.5 + 0.5 * sin(p.x * 2.6 + h0 * 16.0 + uTime * 0.5) * sin(p.y * 2.4 - h0 * 14.0 - uTime * 0.4), 3.0);
-        waterCol += uSunColor * caust * 0.12;
+        // Crisp Voronoi underwater light caustics
+        float c1 = voronoiCaustic(p * 1.15 + n.xz * 0.55);
+        float c2 = voronoiCaustic(p * 1.85 - n.xz * 0.45 + vec2(uTime * 0.08, -uTime * 0.06));
+        float caust = clamp(c1 * 0.65 + c2 * 0.55, 0.0, 1.0);
+        waterCol += mix(uShallow, uSunColor, 0.45) * caust * 0.34;
 
-        // Specular sky + sun glint
+        // Crisp Fresnel sky + bright drifting cloud reflection tint + sunlit glitter sparkles
+        vec3 reflDir = reflect(-viewDir, n);
+        float skyCloudBand = smoothstep(0.35, 0.85, sin(reflDir.x * 4.2 + uTime * 0.06) * cos(reflDir.z * 3.8 - uTime * 0.04) * 0.5 + 0.5);
+        vec3 skyRefl = mix(uSky, vec3(0.96, 0.98, 1.0), skyCloudBand * 0.32 * smoothstep(0.0, 0.5, reflDir.y));
+
         vec3 halfDir = normalize(uSunDir + viewDir);
-        float spec = pow(max(dot(n, halfDir), 0.0), 96.0);
-        float broadSpec = pow(max(dot(n, halfDir), 0.0), 16.0) * 0.18;
+        float spec = pow(max(dot(n, halfDir), 0.0), 140.0);
+        float glitter = pow(max(dot(n, halfDir), 0.0), 28.0) * (0.28 + 0.22 * sin(p.x * 9.0 + p.y * 7.0 + uTime * 4.5));
 
-        vec3 col = mix(waterCol, uSky, fresnel * 0.72);
-        col += uSunColor * (spec * 1.15 + broadSpec);
+        vec3 col = mix(waterCol, skyRefl, fresnel * 0.78);
+        col += uSunColor * (spec * 1.55 + glitter * 0.45);
 
-        // Soft shoreline shimmer edge
-        float edge = smoothstep(0.88, 1.0, dist);
-        col += uShallow * edge * 0.18;
+        // Crisp clear shoreline rim
+        float edge = smoothstep(0.9, 1.0, dist);
+        col += uShallow * edge * 0.2;
 
         gl_FragColor = vec4(col, uOpacity);
       }
@@ -440,14 +469,41 @@ function createOrganicTree(
   trunk.receiveShadow = true;
   group.add(trunk);
 
+  // 4 grounded organic root buttresses flaring out naturally into the soil
+  const rootCount = species === 'cypress' ? 3 : 4;
+  for (let rt = 0; rt < rootCount; rt++) {
+    const rAng = (rt / rootCount) * Math.PI * 2 + rnd(200 + rt) * 0.65;
+    const rLen = (0.72 + rnd(210 + rt) * 0.48) * heightScale;
+    const rCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(rAng) * trunkRadius * 0.45, 0.52 * heightScale, Math.sin(rAng) * trunkRadius * 0.45),
+      new THREE.Vector3(Math.cos(rAng) * rLen * 0.55, 0.18 * heightScale, Math.sin(rAng) * rLen * 0.55),
+      new THREE.Vector3(Math.cos(rAng) * rLen, -0.09, Math.sin(rAng) * rLen),
+    ]);
+    const rGeo = new THREE.TubeGeometry(rCurve, 8, trunkRadius * 0.36, 7, false);
+    const rPos = rGeo.attributes.position;
+    for (let i = 0; i < rPos.count; i++) {
+      const py = rPos.getY(i);
+      const t = Math.max(0, Math.min(1, 1 - py / (0.55 * heightScale)));
+      const pt = rCurve.getPoint(t);
+      const s = 1.05 - t * 0.58;
+      rPos.setX(i, pt.x + (rPos.getX(i) - pt.x) * s);
+      rPos.setZ(i, pt.z + (rPos.getZ(i) - pt.z) * s);
+    }
+    rGeo.computeVertexNormals();
+    const rMesh = new THREE.Mesh(rGeo, barkMat);
+    rMesh.castShadow = true;
+    rMesh.receiveShadow = true;
+    group.add(rMesh);
+  }
+
   const branchTips: THREE.Vector3[] = [trunkCurve.getPoint(1)];
-  const branchCount = species === 'cypress' ? 4 : 6;
+  const branchCount = species === 'cypress' ? 5 : 7;
   for (let b = 0; b < branchCount; b++) {
     const ang = (b / branchCount) * Math.PI * 2 + rnd(10 + b) * 0.7;
-    const startT = species === 'cypress' ? 0.35 + (b / branchCount) * 0.45 : 0.46 + rnd(20 + b) * 0.36;
+    const startT = species === 'cypress' ? 0.32 + (b / branchCount) * 0.48 : 0.44 + rnd(20 + b) * 0.38;
     const startPt = trunkCurve.getPoint(startT);
-    const len = (species === 'cypress' ? 0.65 + rnd(30 + b) * 0.4 : 1.7 + rnd(30 + b) * 1.05) * heightScale;
-    const rise = species === 'cypress' ? len * 1.45 : species === 'willow' ? len * 0.22 : len * 0.72;
+    const len = (species === 'cypress' ? 0.72 + rnd(30 + b) * 0.42 : 1.85 + rnd(30 + b) * 1.15) * heightScale;
+    const rise = species === 'cypress' ? len * 1.48 : species === 'willow' ? len * 0.24 : len * 0.74;
     const midPt = new THREE.Vector3(
       startPt.x + Math.cos(ang) * len * 0.55,
       startPt.y + rise * 0.65,
@@ -455,59 +511,72 @@ function createOrganicTree(
     );
     const tipPt = new THREE.Vector3(
       startPt.x + Math.cos(ang) * len,
-      startPt.y + (species === 'willow' ? -0.35 * heightScale : rise),
+      startPt.y + (species === 'willow' ? -0.4 * heightScale : rise),
       startPt.z + Math.sin(ang) * len
     );
     branchTips.push(tipPt);
 
     const bCurve = new THREE.CatmullRomCurve3([startPt, midPt, tipPt]);
-    const bGeo = new THREE.TubeGeometry(bCurve, 10, 0.082 * heightScale, 8, false);
+    const bGeo = new THREE.TubeGeometry(bCurve, 10, 0.088 * heightScale, 8, false);
     const bMesh = new THREE.Mesh(bGeo, barkMat);
     bMesh.castShadow = true;
     group.add(bMesh);
   }
 
-  const cardSize = (species === 'cypress' ? 1.32 : 1.85) * heightScale;
+  // Denser layered foliage sprays with deeper shaded inner core and sunlit outer crown tips
+  const cardSize = (species === 'cypress' ? 1.42 : 1.98) * heightScale;
   const cardGeo = new THREE.PlaneGeometry(cardSize, cardSize);
-  const sprayCount = species === 'cypress' ? 52 : 48;
+  const sprayCount = species === 'cypress' ? 86 : 78;
   const canopy = new THREE.InstancedMesh(cardGeo, leafMat, sprayCount);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
+  const shadeColor = new THREE.Color();
   const palettes: Record<TreeSpecies, number[]> = {
-    olive: [0xd2e4c4, 0xe4eed4, 0xc0d6ae, 0xecf2dc, 0xc7dab4],
-    cypress: [0x6e9868, 0x5c8458, 0x7ca672, 0x527a4e, 0x86b07c],
-    willow: [0xc6e2a8, 0xd8eea8, 0xb2d498, 0xe2f4c2, 0x9ec488],
-    blossom: [0xf7d8dc, 0xf2c8ce, 0xfce6e8, 0xdce4c6, 0xf4ced4],
+    olive: [0xb4cca0, 0xcadcb6, 0x9eb88c, 0xdce8c8, 0x8ea97c],
+    cypress: [0x587f52, 0x456940, 0x6b9462, 0x3b5c37, 0x7ba46f],
+    willow: [0xb2d492, 0xc8e49e, 0x98bc7a, 0xdbf0b6, 0x86ab6c],
+    blossom: [0xf7d0d6, 0xecbac2, 0xfce6e8, 0xc8d8b4, 0xf0c2cb],
   };
   const palette = palettes[species];
 
   for (let i = 0; i < sprayCount; i++) {
+    let sunFactor = 0.85;
     if (species === 'cypress') {
       const tH = i / sprayCount;
-      const y = h * (0.28 + tH * 0.82);
-      const rad = (1 - Math.pow(tH, 1.35)) * 0.82 * heightScale + 0.12;
+      const y = h * (0.24 + tH * 0.86);
+      const rad = (1 - Math.pow(tH, 1.32)) * 0.92 * heightScale + 0.1;
       const a = i * 2.39996;
       dummy.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
-      const s = (0.72 + (1 - tH) * 0.42) * (0.85 + rnd(40 + i) * 0.35);
-      dummy.scale.set(s * 0.85, s * 1.15, s);
+      const s = (0.76 + (1 - tH) * 0.46) * (0.85 + rnd(40 + i) * 0.38);
+      dummy.scale.set(s * 0.85, s * 1.18, s);
+      sunFactor = 0.72 + tH * 0.42;
     } else {
       const tip = branchTips[i % branchTips.length];
-      const r = (0.26 + rnd(40 + i) * (species === 'willow' ? 1.35 : 1.12)) * heightScale;
+      const radialNorm = rnd(40 + i);
+      const r = (0.2 + radialNorm * (species === 'willow' ? 1.48 : 1.24)) * heightScale;
       const a = rnd(70 + i) * Math.PI * 2;
-      const yOff = (species === 'willow' ? rnd(90 + i) * -1.45 + 0.35 : (rnd(90 + i) - 0.32) * 0.98) * heightScale;
+      const yNorm = rnd(90 + i);
+      const yOff = (species === 'willow' ? yNorm * -1.6 + 0.38 : (yNorm - 0.34) * 1.08) * heightScale;
       dummy.position.set(tip.x + Math.cos(a) * r, tip.y + yOff, tip.z + Math.sin(a) * r);
-      const s = 0.78 + rnd(110 + i) * 0.58;
+      const s = 0.82 + rnd(110 + i) * 0.62;
       dummy.scale.set(s, s, s);
+      // Darker shaded interior sprays, brighter warm sunlit top & exterior sprays
+      sunFactor = 0.62 + yNorm * 0.36 + radialNorm * 0.22;
     }
     dummy.rotation.set(
-      (rnd(150 + i) - 0.5) * 1.45,
+      (rnd(150 + i) - 0.5) * 1.55,
       rnd(170 + i) * Math.PI * 2,
-      (rnd(190 + i) - 0.5) * 1.25
+      (rnd(190 + i) - 0.5) * 1.35
     );
     dummy.updateMatrix();
     canopy.setMatrixAt(i, dummy.matrix);
     color.setHex(palette[i % palette.length]);
-    canopy.setColorAt(i, color);
+    shadeColor.setRGB(
+      Math.min(1.0, color.r * sunFactor * 1.02),
+      Math.min(1.0, color.g * sunFactor),
+      Math.min(1.0, color.b * sunFactor * 0.96)
+    );
+    canopy.setColorAt(i, shadeColor);
   }
   canopy.instanceMatrix.needsUpdate = true;
   if (canopy.instanceColor) canopy.instanceColor.needsUpdate = true;
@@ -720,7 +789,7 @@ export function buildDualWorld(
     metalness: 0.01,
   });
 
-  // Natural wind sway on botanical tree branches & meadow grass
+  // Natural dual-frequency wind sway on tree foliage (gust wave + fine leaf flutter)
   leafMat.onBeforeCompile = (shader) => {
     const uTime = { value: 0 };
     shader.uniforms.uTime = uTime;
@@ -734,9 +803,13 @@ export function buildDualWorld(
       #ifdef USE_INSTANCING
         wInst = instanceMatrix * wInst;
       #endif
-      float sway = sin(uTime * 1.25 + wInst.x * 0.55 + wInst.z * 0.45) * 0.075;
+      float hFlex = clamp((wInst.y - 0.4) * 0.22, 0.0, 1.2);
+      float gust = sin(uTime * 1.15 + wInst.x * 0.35 + wInst.z * 0.28) * 0.16;
+      float flutter = cos(uTime * 2.95 + wInst.x * 1.8 - wInst.z * 1.4 + uv.y * 2.0) * 0.055;
+      float sway = (gust + flutter) * hFlex;
       transformed.x += sway;
-      transformed.z += sway * 0.6;
+      transformed.z += sway * 0.65;
+      transformed.y += flutter * 0.35 * hFlex;
       `
     );
   };
@@ -783,33 +856,41 @@ export function buildDualWorld(
   terrain.receiveShadow = true;
   surfaceGroup.add(terrain);
 
-  // Subtle flat outer travertine cardinal causeway bands hinting at infinite scale
+  // Crisp ancient Mediterranean flagstone cardinal causeways + courtyard perimeter apron
   const pathMat = new THREE.MeshStandardMaterial({
-    color: 0xd9cbb4,
-    map: textures.limestoneMap,
-    normalMap: textures.limestoneNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: textures.limestoneRoughness,
+    color: 0xffffff,
+    map: textures.flagstoneMap,
+    normalMap: textures.flagstoneNormal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: textures.flagstoneRoughness,
     roughness: 0.78,
-    metalness: 0.03,
+    metalness: 0.04,
   });
   [0, Math.PI / 2, Math.PI, -Math.PI / 2].forEach((ang) => {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 130).rotateX(-Math.PI / 2), pathMat);
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 130).rotateX(-Math.PI / 2), pathMat);
     strip.position.set(Math.sin(ang) * 84, SURFACE_Y - 0.13, Math.cos(ang) * 84);
     strip.rotation.y = ang;
     strip.receiveShadow = true;
     surfaceGroup.add(strip);
   });
 
+  // Natural flagstone outer apron transition connecting the stepped courtyard curb into the meadow
+  const apronGeo = new THREE.RingGeometry(19.6, 23.6, 72);
+  apronGeo.rotateX(-Math.PI / 2);
+  const apron = new THREE.Mesh(apronGeo, pathMat);
+  apron.position.y = SURFACE_Y - 0.135;
+  apron.receiveShadow = true;
+  surfaceGroup.add(apron);
+
   // =========================================================================
-  // 1B. LIVING MEADOW GRASS, DISTANT FLAT HORIZON TREELINE & NATURAL WILDLIFE
+  // 1B. LIVING MEADOW GRASS, WILDFLOWERS, HORIZON TREELINE & NATURAL WILDLIFE
   // =========================================================================
   const meadowGrassMat = new THREE.MeshStandardMaterial({
-    color: 0xebf4dc,
+    color: 0xffffff,
     map: textures.art.grassTuftMap,
-    alphaTest: 0.42,
+    alphaTest: 0.4,
     side: THREE.DoubleSide,
-    roughness: 0.84,
+    roughness: 0.82,
   });
   meadowGrassMat.onBeforeCompile = (shader) => {
     const uTime = { value: 0 };
@@ -825,35 +906,98 @@ export function buildDualWorld(
         wInst = instanceMatrix * wInst;
       #endif
       float hTip = max(0.0, uv.y);
-      float sway = sin(uTime * 1.55 + wInst.x * 0.4 + wInst.z * 0.35) * 0.11 * hTip;
+      float gustWave = sin(uTime * 1.45 + wInst.x * 0.22 + wInst.z * 0.18) * 0.16;
+      float breeze = cos(uTime * 2.85 + wInst.x * 0.72 - wInst.z * 0.54) * 0.085;
+      float sway = (gustWave + breeze) * hTip * hTip;
       transformed.x += sway;
-      transformed.z += sway * 0.55;
+      transformed.z += sway * 0.58;
       `
     );
   };
 
-  const grassPlaneA = new THREE.PlaneGeometry(1.2, 0.9);
-  grassPlaneA.translate(0, 0.42, 0);
-  const grassCount = 340;
+  const grassPlaneA = new THREE.PlaneGeometry(1.35, 1.05);
+  grassPlaneA.translate(0, 0.48, 0);
+  const grassCount = 1150;
   const grassInstA = new THREE.InstancedMesh(grassPlaneA, meadowGrassMat, grassCount);
   const grassInstB = new THREE.InstancedMesh(grassPlaneA.clone().rotateY(Math.PI * 0.48), meadowGrassMat, grassCount);
   const gDummy = new THREE.Object3D();
+  const gCol = new THREE.Color();
+  const grassPal = [0x9dc274, 0x8eb466, 0xafd082, 0xc0d68a, 0x7ea55a, 0xd0d894];
   for (let i = 0; i < grassCount; i++) {
-    const a = (i * 2.39996) % (Math.PI * 2);
-    const r = 20.4 + ((i * 23) % 100) * 0.44;
-    const s = 0.78 + ((i * 11) % 6) * 0.12;
-    gDummy.position.set(Math.cos(a) * r, SURFACE_Y - 0.16, Math.sin(a) * r);
-    gDummy.rotation.set(0, a + (i % 5) * 0.4, 0);
-    gDummy.scale.set(s, s, s);
+    const a = (i * 2.399963) % (Math.PI * 2);
+    const tR = (i / grassCount);
+    const r = 21.8 + Math.pow(tR, 0.72) * 58 + ((i * 17) % 13) * 0.45;
+    // Keep cardinal stone causeways clear of grass blades
+    const gx = Math.cos(a) * r;
+    const gz = Math.sin(a) * r;
+    const onCauseway = Math.abs(gx) < 2.6 || Math.abs(gz) < 2.6;
+    const radFinal = onCauseway ? r + 3.4 : r;
+    const s = 0.74 + ((i * 11) % 7) * 0.11;
+    gDummy.position.set(Math.cos(a) * radFinal, SURFACE_Y - 0.16, Math.sin(a) * radFinal);
+    gDummy.rotation.set(0, a + (i % 7) * 0.42, 0);
+    gDummy.scale.set(s * 1.08, s, s * 1.08);
     gDummy.updateMatrix();
     grassInstA.setMatrixAt(i, gDummy.matrix);
     grassInstB.setMatrixAt(i, gDummy.matrix);
+    gCol.setHex(grassPal[i % grassPal.length]);
+    grassInstA.setColorAt(i, gCol);
+    grassInstB.setColorAt(i, gCol);
   }
   grassInstA.instanceMatrix.needsUpdate = true;
   grassInstB.instanceMatrix.needsUpdate = true;
+  if (grassInstA.instanceColor) grassInstA.instanceColor.needsUpdate = true;
+  if (grassInstB.instanceColor) grassInstB.instanceColor.needsUpdate = true;
   grassInstA.receiveShadow = true;
   grassInstB.receiveShadow = true;
   surfaceGroup.add(grassInstA, grassInstB);
+
+  // Scattered meadow wildflowers swaying in the breeze (white daisies, buttercups, lavender)
+  const flowerCount = 420;
+  const flowerHeadGeo = new THREE.OctahedronGeometry(0.11, 1);
+  flowerHeadGeo.scale(1.15, 0.52, 1.15);
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
+  flowerMat.onBeforeCompile = (shader) => {
+    const uTime = { value: 0 };
+    shader.uniforms.uTime = uTime;
+    swayUniforms.push({ uTime });
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      vec4 wInst = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        wInst = instanceMatrix * wInst;
+      #endif
+      float fSway = (sin(uTime * 1.45 + wInst.x * 0.22 + wInst.z * 0.18) * 0.12 + cos(uTime * 2.85 + wInst.x * 0.72) * 0.06);
+      transformed.x += fSway;
+      transformed.z += fSway * 0.55;
+      `
+    );
+  };
+  const flowerInst = new THREE.InstancedMesh(flowerHeadGeo, flowerMat, flowerCount);
+  const fPal = [0xfff8e2, 0xffdc5e, 0xe8b8ff, 0xf9e6a8, 0xd4c8fa, 0xffb8a4];
+  for (let i = 0; i < flowerCount; i++) {
+    const a = (i * 2.399963 + 0.8) % (Math.PI * 2);
+    const r = 22.8 + Math.pow(i / flowerCount, 0.78) * 46 + ((i * 29) % 11) * 0.42;
+    const fx = Math.cos(a) * r;
+    const fz = Math.sin(a) * r;
+    if (Math.abs(fx) < 2.8 || Math.abs(fz) < 2.8) {
+      gDummy.position.set(fx + 3.2, SURFACE_Y + 0.14 + (i % 4) * 0.06, fz + 3.2);
+    } else {
+      gDummy.position.set(fx, SURFACE_Y + 0.14 + (i % 4) * 0.06, fz);
+    }
+    const fs = 0.72 + (i % 5) * 0.15;
+    gDummy.rotation.set(0, a, 0);
+    gDummy.scale.set(fs, fs, fs);
+    gDummy.updateMatrix();
+    flowerInst.setMatrixAt(i, gDummy.matrix);
+    gCol.setHex(fPal[i % fPal.length]);
+    flowerInst.setColorAt(i, gCol);
+  }
+  flowerInst.instanceMatrix.needsUpdate = true;
+  if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+  surfaceGroup.add(flowerInst);
 
   // Sculpted Multi-Ridge Horizon Mountain Ranges encircling the Flat Plane (zero half-sphere blobs!)
   const innerPeaks = createDramaticMountainRing({
@@ -1045,8 +1189,26 @@ export function buildDualWorld(
     map: textures.art.leafOliveMap,
     alphaTest: 0.34,
     side: THREE.DoubleSide,
-    roughness: 0.9,
+    roughness: 0.88,
   });
+  horizonLeafMat.onBeforeCompile = (shader) => {
+    const uTime = { value: 0 };
+    shader.uniforms.uTime = uTime;
+    swayUniforms.push({ uTime });
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      vec4 wInst = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        wInst = instanceMatrix * wInst;
+      #endif
+      float hTip = clamp(uv.y, 0.0, 1.0);
+      transformed.x += sin(uTime * 0.9 + wInst.x * 0.08 + wInst.z * 0.08) * 0.35 * hTip;
+      `
+    );
+  };
   const horizonInstA = new THREE.InstancedMesh(horizonTreeCard, horizonLeafMat, 80);
   const horizonInstB = new THREE.InstancedMesh(horizonTreeCard.clone().rotateY(Math.PI * 0.45), horizonLeafMat, 80);
   const hColor = new THREE.Color();
@@ -1072,26 +1234,78 @@ export function buildDualWorld(
   if (horizonInstB.instanceColor) horizonInstB.instanceColor.needsUpdate = true;
   surfaceGroup.add(horizonInstA, horizonInstB);
 
-  // Animated Living Fauna: Soaring Sky Birds, Fluttering Meadow Butterflies & Swimming Koi
+  // Animated Living Fauna: Sculpted Soaring Bird Flocks, Meadow Butterflies & Swimming Koi
   const wildlife: WildlifeVisual[] = [];
-  const birdMat = new THREE.MeshStandardMaterial({ color: 0x2b2d34, roughness: 0.7 });
-  const wingGeo = new THREE.PlaneGeometry(0.42, 0.16);
-  wingGeo.translate(0.21, 0, 0);
-  const wingGeoL = new THREE.PlaneGeometry(0.42, 0.16);
-  wingGeoL.translate(-0.21, 0, 0);
+  const birdBodyMat = new THREE.MeshStandardMaterial({ color: 0x3b404c, roughness: 0.65 });
+  const birdCrestMat = new THREE.MeshStandardMaterial({ color: 0xd8d6cf, roughness: 0.68, side: THREE.DoubleSide });
+  const birdWingMat = new THREE.MeshStandardMaterial({ color: 0x2f3542, roughness: 0.66, side: THREE.DoubleSide });
+
+  // Build swept realistic soaring wing shape (inner camber + tapered feather tip swept back toward -Z)
+  const makeWingGeo = (side: 1 | -1) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.14);
+    shape.quadraticCurveTo(side * 0.38, 0.24, side * 0.72, 0.08);
+    shape.quadraticCurveTo(side * 0.98, -0.06, side * 1.08, -0.22);
+    shape.quadraticCurveTo(side * 0.66, -0.14, side * 0.28, -0.12);
+    shape.lineTo(0, -0.12);
+    shape.closePath();
+    const g = new THREE.ShapeGeometry(shape, 10);
+    g.rotateX(Math.PI / 2);
+    return g;
+  };
+  const birdWingGeoR = makeWingGeo(1);
+  const birdWingGeoL = makeWingGeo(-1);
+
+  const tailShape = new THREE.Shape();
+  tailShape.moveTo(-0.04, 0);
+  tailShape.lineTo(-0.18, -0.32);
+  tailShape.lineTo(0.18, -0.32);
+  tailShape.lineTo(0.04, 0);
+  tailShape.closePath();
+  const birdTailGeo = new THREE.ShapeGeometry(tailShape, 4);
+  birdTailGeo.rotateX(Math.PI / 2);
+
+  const birdBodyGeo = new THREE.CapsuleGeometry(0.062, 0.34, 6, 10);
+  birdBodyGeo.rotateX(Math.PI / 2);
+  const birdHeadGeo = new THREE.SphereGeometry(0.056, 10, 8);
+  const birdBeakGeo = new THREE.ConeGeometry(0.022, 0.09, 6);
+  birdBeakGeo.rotateX(Math.PI / 2);
+  const birdBeakMat = new THREE.MeshStandardMaterial({ color: 0xc9964a, roughness: 0.5 });
+
   const birdOutdoors: RealmLayer[] = ['surface', 'beyondIce', 'atlantis', 'tartaria', 'lemuria', 'shaolin', 'antiquity'];
 
   birdOutdoors.forEach((rKey, rIdx) => {
-    const count = rKey === 'surface' ? 5 : 2;
+    const count = rKey === 'surface' ? 14 : 5;
     for (let b = 0; b < count; b++) {
       const bg = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.22, 4, 8).rotateX(Math.PI / 2), birdMat);
+      const bScale = 0.85 + (b % 4) * 0.16;
+      const body = new THREE.Mesh(birdBodyGeo, birdBodyMat);
       bg.add(body);
-      const wingL = new THREE.Mesh(wingGeoL, birdMat);
-      wingL.material = new THREE.MeshStandardMaterial({ color: 0x2b2d34, roughness: 0.7, side: THREE.DoubleSide });
-      const wingR = new THREE.Mesh(wingGeo, wingL.material);
+
+      const breast = new THREE.Mesh(birdHeadGeo, birdCrestMat);
+      breast.scale.set(0.95, 0.72, 1.35);
+      breast.position.set(0, -0.022, 0.04);
+      bg.add(breast);
+
+      const head = new THREE.Mesh(birdHeadGeo, birdCrestMat);
+      head.position.set(0, 0.032, 0.22);
+      bg.add(head);
+
+      const beak = new THREE.Mesh(birdBeakGeo, birdBeakMat);
+      beak.position.set(0, 0.022, 0.295);
+      bg.add(beak);
+
+      const wingL = new THREE.Mesh(birdWingGeoL, b % 3 === 0 ? birdCrestMat : birdWingMat);
+      const wingR = new THREE.Mesh(birdWingGeoR, b % 3 === 0 ? birdCrestMat : birdWingMat);
+      wingL.position.set(-0.04, 0.02, 0.04);
+      wingR.position.set(0.04, 0.02, 0.04);
       bg.add(wingL, wingR);
 
+      const tail = new THREE.Mesh(birdTailGeo, birdWingMat);
+      tail.position.set(0, 0.01, -0.18);
+      bg.add(tail);
+
+      bg.scale.setScalar(bScale);
       if (rKey === 'surface') surfaceGroup.add(bg);
       wildlife.push({
         realm: rKey,
@@ -1099,11 +1313,12 @@ export function buildDualWorld(
         kind: 'bird',
         wingL,
         wingR,
-        center: new THREE.Vector3((b - 1) * 4, 0, (rIdx - 3) * 3),
-        radius: 16 + b * 4.5,
-        speed: 0.28 + b * 0.05,
-        phase: b * 1.9 + rIdx * 1.3,
-        baseY: 14 + b * 2.1,
+        tail,
+        center: new THREE.Vector3(((b % 5) - 2) * 5.2, 0, (rIdx - 3) * 3.5 + ((b % 3) - 1) * 4.5),
+        radius: 15 + (b % 6) * 5.4,
+        speed: 0.2 + (b % 5) * 0.048,
+        phase: b * 1.15 + rIdx * 1.3,
+        baseY: 11.5 + (b % 7) * 2.35,
       });
     }
   });

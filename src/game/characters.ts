@@ -98,23 +98,231 @@ function createTailoredTorsoLathe(): THREE.LatheGeometry {
   return geo;
 }
 
-// Sculpted realistic cranial + jaw silhouette
-function createAnatomicalCraniumGeo(): THREE.LatheGeometry {
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.001, -0.015),
-    new THREE.Vector2(0.054, 0.0), // Chin
-    new THREE.Vector2(0.092, 0.042), // Jawline
-    new THREE.Vector2(0.116, 0.096), // Cheekbone
-    new THREE.Vector2(0.128, 0.162), // Brow / temple
-    new THREE.Vector2(0.134, 0.222), // Upper cranium
-    new THREE.Vector2(0.11, 0.282),
-    new THREE.Vector2(0.054, 0.312),
-    new THREE.Vector2(0.001, 0.32),
-  ];
-  const geo = new THREE.LatheGeometry(pts, 32);
-  geo.scale(0.9, 1.0, 1.05);
+// High-resolution vertex-sculpted anatomical human head (smooth jawline, recessed sockets, nose bridge, cheekbones, lips)
+function createAnatomicalCraniumGeo(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.132, 48, 36);
+  // Rotate so UV u=0.5 faces cleanly forward (+Z)
+  geo.rotateY(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    // Normalize onto unit sphere directions
+    const r = Math.hypot(x, y, z) || 1;
+    const nx = x / r;
+    const ny = y / r;
+    const nz = z / r;
+
+    // Overall oval human skull proportions (taller, slightly narrower temples, deeper front-to-back)
+    x *= 0.89;
+    y *= 1.24;
+    z *= 1.06;
+
+    // Taper lower jaw & chin organically
+    if (ny < 0.05) {
+      const jawT = Math.min(1, (0.05 - ny) / 0.95);
+      const narrow = 1.0 - jawT * 0.34;
+      x *= narrow;
+      if (nz > -0.1) {
+        // Gentle forward chin projection
+        const chinSpot = Math.exp(-Math.pow(nx * 3.1, 2) - Math.pow((ny + 0.72) * 3.6, 2));
+        z += chinSpot * 0.022;
+      }
+      // Subtle jaw corner width at mid-lower face
+      const gonial = Math.exp(-Math.pow((Math.abs(nx) - 0.62) * 4.0, 2) - Math.pow((ny + 0.44) * 3.5, 2));
+      x += Math.sign(nx) * gonial * 0.011;
+    }
+
+    // Back of cranium occiput bulge & slight crown roundness
+    if (nz < 0) {
+      const occ = Math.exp(-Math.pow(nx * 2.2, 2) - Math.pow((ny - 0.08) * 2.0, 2));
+      z -= occ * 0.018;
+    }
+
+    // Front facial plane sculpting (facing +Z)
+    if (nz > 0.1) {
+      const front = Math.pow(nz, 1.4);
+
+      // Gently flatten face slightly relative to a pure ball
+      z -= front * 0.008;
+
+      // Subtle forehead & brow ridge
+      const brow = Math.exp(-Math.pow(nx * 2.4, 2) - Math.pow((ny - 0.31) * 7.5, 2));
+      z += brow * 0.012 * front;
+
+      // Recessed orbital eye sockets (gives real depth under the brow!)
+      const eyeL = Math.exp(-Math.pow((nx + 0.32) * 5.2, 2) - Math.pow((ny - 0.16) * 6.8, 2));
+      const eyeR = Math.exp(-Math.pow((nx - 0.32) * 5.2, 2) - Math.pow((ny - 0.16) * 6.8, 2));
+      z -= (eyeL + eyeR) * 0.018 * front;
+
+      // Cheekbone zygomatic arches
+      const cheekL = Math.exp(-Math.pow((nx + 0.46) * 3.8, 2) - Math.pow((ny + 0.06) * 4.6, 2));
+      const cheekR = Math.exp(-Math.pow((nx - 0.46) * 3.8, 2) - Math.pow((ny + 0.06) * 4.6, 2));
+      z += (cheekL + cheekR) * 0.014 * front;
+      x += (cheekR - cheekL) * 0.007;
+
+      // Smooth sculpted nasal bridge, tip & gentle nostril wings
+      const bridge = Math.exp(-Math.pow(nx * 10.5, 2) - Math.pow((ny - 0.06) * 3.6, 2));
+      const noseTip = Math.exp(-Math.pow(nx * 8.4, 2) - Math.pow((ny + 0.11) * 8.6, 2));
+      const nostrilL = Math.exp(-Math.pow((nx + 0.11) * 14.0, 2) - Math.pow((ny + 0.14) * 12.0, 2));
+      const nostrilR = Math.exp(-Math.pow((nx - 0.11) * 14.0, 2) - Math.pow((ny + 0.14) * 12.0, 2));
+      z += (bridge * 0.019 + noseTip * 0.031 + (nostrilL + nostrilR) * 0.010) * front;
+
+      // Subtle sculpted upper & lower lips with gentle mouth recess
+      const upperLip = Math.exp(-Math.pow(nx * 5.6, 2) - Math.pow((ny + 0.34) * 13.0, 2));
+      const mouthLine = Math.exp(-Math.pow(nx * 5.2, 2) - Math.pow((ny + 0.40) * 20.0, 2));
+      const lowerLip = Math.exp(-Math.pow(nx * 6.0, 2) - Math.pow((ny + 0.46) * 13.5, 2));
+      z += (upperLip * 0.011 + lowerLip * 0.012 - mouthLine * 0.008) * front;
+    }
+
+    // Shift origin to chin bottom-center (matching old cranium height 0..0.32)
+    pos.setXYZ(i, x, y + 0.16, z);
+  }
   geo.computeVertexNormals();
   return geo;
+}
+
+const faceTexCache = new Map<string, THREE.CanvasTexture>();
+
+function getRealisticFaceTexture(
+  skinHex: number,
+  hairHex: number,
+  hasBeard: boolean,
+  isFeminine: boolean
+): THREE.CanvasTexture {
+  const key = `${skinHex.toString(16)}_${hairHex.toString(16)}_${hasBeard ? 1 : 0}_${isFeminine ? 1 : 0}`;
+  const cached = faceTexCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const base = new THREE.Color(skinHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+  ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle organic skin tone micro-mottling & pores (no plastic wax look)
+  for (let i = 0; i < 2400; i++) {
+    const px = ((i * 73) % size) + Math.sin(i * 1.7) * 5;
+    const py = ((i * 137) % size) + Math.cos(i * 2.1) * 5;
+    const rad = 1 + (i % 4) * 0.8;
+    const warm = i % 2 === 0;
+    ctx.fillStyle = warm ? 'rgba(205, 118, 92, 0.032)' : 'rgba(255, 240, 224, 0.025)';
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Face center on rotated sphere UV: u = 0.5 (x=256), eye line ~v=0.45 from top (y=230)
+  const cx = size * 0.5;
+
+  // Soft golden forehead illumination & cheek subsurface warmth
+  const drawSoft = (x: number, y: number, rx: number, ry: number, color: string) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Forehead highlight
+  drawSoft(cx, 178, 72, 34, 'rgba(255, 232, 206, 0.14)');
+  // Cheekbone warm rose subsurface scatter
+  drawSoft(cx - 46, 266, 36, 24, isFeminine ? 'rgba(205, 92, 86, 0.22)' : 'rgba(188, 94, 78, 0.15)');
+  drawSoft(cx + 46, 266, 36, 24, isFeminine ? 'rgba(205, 92, 86, 0.22)' : 'rgba(188, 94, 78, 0.15)');
+  // Subtle eye socket AO depth
+  drawSoft(cx - 28, 226, 24, 15, 'rgba(62, 34, 24, 0.28)');
+  drawSoft(cx + 28, 226, 24, 15, 'rgba(62, 34, 24, 0.28)');
+  // Soft nose bridge highlight & nostril/under-nose shadow
+  drawSoft(cx, 252, 8, 28, 'rgba(255, 238, 220, 0.18)');
+  drawSoft(cx, 286, 18, 9, 'rgba(56, 30, 22, 0.30)');
+  // Subtle under-lip & jawline shadow
+  drawSoft(cx, 336, 22, 10, 'rgba(54, 28, 22, 0.22)');
+  drawSoft(cx, 396, 86, 40, 'rgba(42, 24, 18, 0.18)');
+
+  // Painted fine-strand arched eyebrows
+  const hairCol = new THREE.Color(hairHex);
+  const hr = Math.round(hairCol.r * 255);
+  const hg = Math.round(hairCol.g * 255);
+  const hb = Math.round(hairCol.b * 255);
+  [-1, 1].forEach((side) => {
+    const bx0 = cx + side * 12;
+    const bx1 = cx + side * 46;
+    const by = 205;
+    for (let s = 0; s < 26; s++) {
+      const t = s / 25;
+      const sx = bx0 + (bx1 - bx0) * t;
+      const arch = Math.sin(t * Math.PI) * 5.5;
+      ctx.strokeStyle = `rgba(${hr},${hg},${hb},${0.45 + Math.sin(t * Math.PI) * 0.4})`;
+      ctx.lineWidth = isFeminine ? 1.4 : 2.1;
+      ctx.beginPath();
+      ctx.moveTo(sx, by - arch + 2);
+      ctx.lineTo(sx + side * 2.5, by - arch - 4.5);
+      ctx.stroke();
+    }
+    // Crisp dark upper lash line around eyes
+    ctx.strokeStyle = 'rgba(28, 18, 14, 0.72)';
+    ctx.lineWidth = isFeminine ? 2.6 : 1.9;
+    ctx.beginPath();
+    ctx.ellipse(cx + side * 28, 228, 16, 8.5, 0, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+  });
+
+  // Natural sculpted painted lips with soft upper-lip cupid bow & corner depth
+  const lipC = base.clone().multiplyScalar(0.72).lerp(new THREE.Color(isFeminine ? 0xb4524e : 0x984c45), 0.44);
+  const lr = Math.round(lipC.r * 255);
+  const lg = Math.round(lipC.g * 255);
+  const lb = Math.round(lipC.b * 255);
+  ctx.fillStyle = `rgba(${lr},${lg},${lb},0.88)`;
+  ctx.beginPath();
+  ctx.moveTo(cx - 24, 314);
+  ctx.quadraticCurveTo(cx - 10, 304, cx, 309);
+  ctx.quadraticCurveTo(cx + 10, 304, cx + 24, 314);
+  ctx.quadraticCurveTo(cx + 12, 328, cx, 327);
+  ctx.quadraticCurveTo(cx - 12, 328, cx - 24, 314);
+  ctx.fill();
+  // Crisp mouth crease line
+  ctx.strokeStyle = 'rgba(48, 22, 18, 0.56)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx - 23, 315);
+  ctx.quadraticCurveTo(cx, 319, cx + 23, 315);
+  ctx.stroke();
+  // Subtle lower-lip natural moisture highlight
+  drawSoft(cx, 322, 12, 4, 'rgba(255, 228, 222, 0.28)');
+
+  // Subtle realistic facial stubble if bearded
+  if (hasBeard) {
+    for (let i = 0; i < 1600; i++) {
+      const ang = (i / 1600) * Math.PI * 2;
+      const sx = cx + Math.sin(ang * 7.3) * 62 * ((i % 19) / 18);
+      const sy = 310 + ((i * 29) % 105);
+      if (Math.hypot((sx - cx) / 56, (sy - 350) / 58) > 1.0) continue;
+      if (sy < 328 && Math.abs(sx - cx) < 25) continue;
+      ctx.fillStyle = `rgba(${hr},${hg},${hb},${0.16 + (i % 5) * 0.04})`;
+      ctx.fillRect(sx, sy, 1.4, 2.2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  faceTexCache.set(key, tex);
+  return tex;
 }
 
 function createMantleGeometry(): THREE.LatheGeometry {
@@ -334,124 +542,110 @@ function createAnatomicalHead(
   pivot.position.set(0, 1.54, 0);
   const eyelids: THREE.Mesh[] = [];
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.072, 0.16, 18), skinMat);
-  neck.position.y = 0.04;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.072, 0.17, 20), skinMat);
+  neck.position.y = 0.036;
   pivot.add(neck);
 
-  const cranium = new THREE.Mesh(craniumGeo, skinMat);
-  cranium.position.set(0, 0.04, 0.01);
-  cranium.castShadow = true;
-  pivot.add(cranium);
-
-  // Brow ridge & cheekbones
-  const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.092, 6, 12), skinMat);
-  brow.rotation.z = Math.PI / 2;
-  brow.position.set(0, 0.214, 0.122);
-  pivot.add(brow);
-
-  [-1, 1].forEach((side) => {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), skinMat);
-    cheek.scale.set(1.1, 0.85, 0.72);
-    cheek.position.set(side * 0.058, 0.155, 0.105);
-    pivot.add(cheek);
+  const isFem = def.visualStyle === 'egyptianQueen' || def.visualStyle === 'medicineWoman';
+  const faceColorHex = def.skinColor;
+  const hairColorHex = def.hairColor ?? (def.visualStyle === 'wizard' ? 0xd9d5ce : 0x2a221c);
+  const faceTex = getRealisticFaceTexture(
+    faceColorHex,
+    hairColorHex,
+    Boolean(def.hasBeard || def.visualStyle === 'wizard' || def.visualStyle === 'ancestor'),
+    isFem
+  );
+  const faceMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: faceTex,
+    normalMap: (skinMat as THREE.MeshPhysicalMaterial).normalMap || null,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    roughness: 0.48,
+    metalness: 0.0,
+    sheen: 0.24,
+    sheenRoughness: 0.56,
+    sheenColor: new THREE.Color(0xffc9ae),
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.65,
   });
 
-  // Sculpted nose bridge + nostrils
-  const noseBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.0125, 0.044, 6, 10), skinMat);
-  noseBridge.position.set(0, 0.172, 0.135);
-  noseBridge.rotation.x = -0.22;
-  pivot.add(noseBridge);
+  const cranium = new THREE.Mesh(craniumGeo, faceMat);
+  cranium.position.set(0, 0.035, 0.01);
+  cranium.castShadow = true;
+  cranium.receiveShadow = true;
+  pivot.add(cranium);
 
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.017, 12, 10), skinMat);
-  noseTip.position.set(0, 0.146, 0.145);
-  pivot.add(noseTip);
-
-  // Natural contoured lips
-  const lipColor = new THREE.Color(def.skinColor).multiplyScalar(0.76).lerp(new THREE.Color(0x9a4c44), 0.36);
-  const lipMat = new THREE.MeshStandardMaterial({ color: lipColor, roughness: 0.42 });
-  const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.036, 6, 10), lipMat);
-  upperLip.rotation.z = Math.PI / 2;
-  upperLip.position.set(0, 0.106, 0.128);
-  pivot.add(upperLip);
-
-  const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.03, 6, 10), lipMat);
-  lowerLip.rotation.z = Math.PI / 2;
-  lowerLip.position.set(0, 0.092, 0.124);
-  pivot.add(lowerLip);
-
+  // Subtle sculpted organic ears sitting naturally against temples
   [-1, 1].forEach((side) => {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 10), skinMat);
-    ear.scale.set(0.45, 1.15, 0.8);
-    ear.position.set(side * 0.122, 0.176, 0.0);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 12), skinMat);
+    ear.scale.set(0.42, 1.18, 0.78);
+    ear.position.set(side * 0.116, 0.182, -0.008);
+    ear.rotation.y = side * 0.22;
     pivot.add(ear);
   });
 
   // Photorealistic Mapped Eyes (detailed iris fibers + moist cornea) + Blinking Upper Eyelids
-  const irisTint = new THREE.Color(def.irisColor ?? 0x5c4a38).lerp(new THREE.Color(0xffffff), 0.38);
+  const irisTint = new THREE.Color(def.irisColor ?? 0x5c4a38).lerp(new THREE.Color(0xffffff), 0.36);
   const eyeBallMat = new THREE.MeshPhysicalMaterial({
     map: eyeTex,
     color: irisTint,
-    roughness: 0.14,
+    roughness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-  });
-  const eyebrowMat = new THREE.MeshStandardMaterial({
-    color: def.hairColor ?? 0x2a221c,
-    roughness: 0.86,
+    clearcoatRoughness: 0.02,
   });
 
   [-1, 1].forEach((side) => {
-    const ex = side * 0.042;
-    const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.0175, 16, 14), eyeBallMat);
-    // Rotate sphere UV front-pole cleanly forward (+Z)
+    const ex = side * 0.041;
+    const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.018, 18, 16), eyeBallMat);
     eyeBall.rotation.y = -Math.PI / 2;
-    eyeBall.position.set(ex, 0.194, 0.122);
+    eyeBall.position.set(ex, 0.205, 0.112);
     pivot.add(eyeBall);
 
-    // Animated upper eyelid shell sitting over upper eye arc
+    // Subtle animated upper eyelid shell sitting snugly over the upper iris arc
     const lid = new THREE.Mesh(
-      new THREE.SphereGeometry(0.0195, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      new THREE.SphereGeometry(0.0198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
       skinMat
     );
-    lid.position.set(ex, 0.196, 0.122);
-    lid.rotation.x = -0.35; // Resting open angle; blinks smoothly down toward +0.55
+    lid.position.set(ex, 0.207, 0.112);
+    lid.rotation.x = -0.44;
     pivot.add(lid);
     eyelids.push(lid);
-
-    const browHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.0052, 0.036, 4, 8), eyebrowMat);
-    browHair.rotation.z = Math.PI / 2 - side * 0.1;
-    browHair.position.set(ex, 0.219, 0.132);
-    pivot.add(browHair);
   });
 
-  // Sculpted natural facial hair / beard when applicable
+  // Natural sculpted beard (soft tapered flow instead of stiff bowl)
   if (def.hasBeard || def.visualStyle === 'wizard' || def.visualStyle === 'ancestor') {
-    const beardMat = new THREE.MeshStandardMaterial({
-      color: def.hairColor ?? (def.visualStyle === 'wizard' ? 0xd9d5ce : 0x3b322b),
-      roughness: 0.86,
+    const beardMat = new THREE.MeshPhysicalMaterial({
+      color: hairColorHex,
+      roughness: 0.68,
+      sheen: 0.44,
+      sheenRoughness: 0.52,
+      sheenColor: new THREE.Color(hairColorHex).lerp(new THREE.Color(0xffffff), 0.3),
     });
     const beard = new THREE.Mesh(
       new THREE.LatheGeometry(
         [
-          new THREE.Vector2(0.001, -0.14),
-          new THREE.Vector2(0.046, -0.08),
-          new THREE.Vector2(0.086, 0.01),
-          new THREE.Vector2(0.11, 0.08),
-          new THREE.Vector2(0.001, 0.08),
+          new THREE.Vector2(0.001, -0.155),
+          new THREE.Vector2(0.042, -0.095),
+          new THREE.Vector2(0.078, -0.01),
+          new THREE.Vector2(0.102, 0.07),
+          new THREE.Vector2(0.001, 0.07),
         ],
-        22
+        28
       ),
       beardMat
     );
-    beard.scale.set(0.94, 1.0, 0.92);
-    beard.position.set(0, 0.04, 0.036);
+    beard.scale.set(0.92, 1.0, 0.88);
+    beard.position.set(0, 0.036, 0.034);
     pivot.add(beard);
   }
 
-  // Natural hair base or cultural headwear
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: def.hairColor ?? 0x26201c,
-    roughness: 0.78,
+  // Natural combed hair material with soft anisotropic sunlight sheen
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    color: hairColorHex,
+    roughness: 0.54,
+    sheen: 0.52,
+    sheenRoughness: 0.48,
+    sheenColor: new THREE.Color(hairColorHex).lerp(new THREE.Color(0xfff0d8), 0.36),
   });
   const style = def.visualStyle;
   if (style === 'shaolinMonk') {
@@ -864,26 +1058,27 @@ export function buildCharacters(
 
     const robeMat = new THREE.MeshPhysicalMaterial({
       color: def.robeColor,
-      map: garmentMap,
-      normalMap: textures.art.clothNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: textures.art.clothRoughness,
-      roughness: isTailoredCoat ? 0.66 : isBuckskin ? 0.84 : isRoyalSilk ? 0.54 : 0.74,
-      metalness: isRoyalSilk ? 0.1 : 0.02,
-      sheen: isBuckskin ? 0.34 : 0.65,
-      sheenRoughness: 0.6,
+      map: isBuckskin ? garmentMap : textures.fabricWeaveMap,
+      normalMap: textures.fabricWeaveNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.fabricWeaveRoughness,
+      roughness: isTailoredCoat ? 0.72 : isBuckskin ? 0.84 : isRoyalSilk ? 0.56 : 0.78,
+      metalness: isRoyalSilk ? 0.08 : 0.02,
+      sheen: isBuckskin ? 0.34 : 0.68,
+      sheenRoughness: 0.58,
       sheenColor: new THREE.Color(def.robeColor).lerp(new THREE.Color(0xffffff), 0.32),
     });
 
     const mantleMat = new THREE.MeshPhysicalMaterial({
       color: def.mantleColor,
-      map: isBuckskin ? textures.art.fabricBuckskin : textures.art.fabricSilk,
-      normalMap: textures.art.clothNormal,
-      normalScale: new THREE.Vector2(0.38, 0.38),
-      roughness: 0.62,
-      metalness: def.visualStyle === 'pharaohTut' ? 0.3 : 0.1,
-      sheen: 0.62,
-      sheenRoughness: 0.56,
+      map: isBuckskin ? textures.art.fabricBuckskin : textures.fabricWeaveMap,
+      normalMap: textures.fabricWeaveNormal,
+      normalScale: new THREE.Vector2(0.62, 0.62),
+      roughnessMap: textures.fabricWeaveRoughness,
+      roughness: 0.64,
+      metalness: def.visualStyle === 'pharaohTut' ? 0.28 : 0.08,
+      sheen: 0.66,
+      sheenRoughness: 0.54,
       sheenColor: new THREE.Color(def.mantleColor).lerp(new THREE.Color(0xfff4d6), 0.35),
     });
 
@@ -1196,16 +1391,20 @@ export function buildBackgroundNPCs(textures: ProceduralTexturePack): {
 
     const robeMat = new THREE.MeshPhysicalMaterial({
       color: p.robe,
-      map: tailored ? textures.art.fabricWool : textures.art.fabricSilk,
-      normalMap: textures.art.clothNormal,
-      roughness: 0.74,
+      map: textures.fabricWeaveMap,
+      normalMap: textures.fabricWeaveNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.fabricWeaveRoughness,
+      roughness: 0.76,
       sheen: 0.58,
       sheenRoughness: 0.6,
     });
     const mantleMat = new THREE.MeshPhysicalMaterial({
       color: p.mantle,
-      normalMap: textures.art.clothNormal,
-      roughness: 0.64,
+      map: textures.fabricWeaveMap,
+      normalMap: textures.fabricWeaveNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.66,
       sheen: 0.52,
     });
     const skinMat = new THREE.MeshPhysicalMaterial({
@@ -1316,21 +1515,25 @@ export function createDynamicTimeGuestVisual(textures: ProceduralTexturePack): D
 
   const robeMat = new THREE.MeshPhysicalMaterial({
     color: 0x264462,
-    map: textures.art.fabricSilk,
-    normalMap: textures.art.clothNormal,
-    roughnessMap: textures.art.clothRoughness,
-    roughness: 0.6,
-    metalness: 0.08,
-    sheen: 0.65,
+    map: textures.fabricWeaveMap,
+    normalMap: textures.fabricWeaveNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: textures.fabricWeaveRoughness,
+    roughness: 0.64,
+    metalness: 0.06,
+    sheen: 0.68,
+    sheenRoughness: 0.55,
   });
 
   const mantleMat = new THREE.MeshPhysicalMaterial({
     color: 0x72dce8,
-    map: textures.art.fabricSilk,
-    normalMap: textures.art.clothNormal,
-    roughness: 0.5,
-    metalness: 0.16,
-    sheen: 0.62,
+    map: textures.fabricWeaveMap,
+    normalMap: textures.fabricWeaveNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughnessMap: textures.fabricWeaveRoughness,
+    roughness: 0.54,
+    metalness: 0.14,
+    sheen: 0.66,
   });
 
   const skinMat = new THREE.MeshPhysicalMaterial({

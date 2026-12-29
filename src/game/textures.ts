@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { ArtTexturePack, generateArtTextures } from './artTextures';
 import realWoodUrl from '../assets/images/tex_real_wood_1798321052711.jpg';
-import realStoneUrl from '../assets/images/tex_ultra_limestone_1798541884889.jpg';
-import realMeadowUrl from '../assets/images/tex_ultra_meadow_1798541885965.jpg';
+import realStoneUrl from '../assets/images/tex_travertine_hq_1798549428319.jpg';
+import realFlagstoneUrl from '../assets/images/tex_courtyard_flagstone_hq_1798549428216.jpg';
+import realFabricUrl from '../assets/images/tex_fabric_weave_hq_1798549427718.jpg';
+import realMeadowUrl from '../assets/images/tex_meadow_ground_hq_1798549428615.jpg';
 import realBarkUrl from '../assets/images/tex_ultra_bark_1798541887150.jpg';
 import realMarbleUrl from '../assets/images/tex_ultra_marble_1798541886482.jpg';
-import skyPanoramaUrl from '../assets/images/tex_ultra_sky_panorama_1798541883769.jpg';
+import skyPanoramaUrl from '../assets/images/tex_sky_clear_cumulus_1798549427440.jpg';
 
 export interface ProceduralTexturePack {
   limestoneMap: THREE.CanvasTexture;
@@ -57,6 +59,12 @@ export interface ProceduralTexturePack {
   groundMap: THREE.CanvasTexture;
   groundNormal: THREE.CanvasTexture;
   groundRoughness: THREE.CanvasTexture;
+  flagstoneMap: THREE.CanvasTexture;
+  flagstoneNormal: THREE.CanvasTexture;
+  flagstoneRoughness: THREE.CanvasTexture;
+  fabricWeaveMap: THREE.CanvasTexture;
+  fabricWeaveNormal: THREE.CanvasTexture;
+  fabricWeaveRoughness: THREE.CanvasTexture;
   skyPanoramaMap: THREE.Texture;
   art: ArtTexturePack;
 
@@ -1113,11 +1121,30 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
   const groundRoughness = configureDataTex(new THREE.CanvasTexture(gRoughC), maxAniso, 58);
   const groundNormal = configureDataTex(buildNormalFromHeight(gHeight, gSize, 3.2), maxAniso, 58);
 
-  // Photorealistic 360 sky panorama dome map (MirroredRepeat eliminates horizontal seam!)
+  // Dedicated high-detail Mediterranean courtyard flagstone PBR set
+  const makePlaceholderCanvas = (size = 512, fill = '#d8ccb8') => {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, size, size);
+    return c;
+  };
+  const flagstoneMap = configureColorTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#cbbba0')), maxAniso, 6);
+  const flagstoneNormal = configureDataTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#8080ff')), maxAniso, 6);
+  const flagstoneRoughness = configureDataTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#a8a8a8')), maxAniso, 6);
+
+  // Dedicated macro raw linen/silk textile weave PBR set for lifelike character garments
+  const fabricWeaveMap = configureColorTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#e6dfd0')), maxAniso, 4);
+  const fabricWeaveNormal = configureDataTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#8080ff')), maxAniso, 4);
+  const fabricWeaveRoughness = configureDataTex(new THREE.CanvasTexture(makePlaceholderCanvas(512, '#c8c8c8')), maxAniso, 4);
+
+  // Crystal-clear 360 sky panorama with sunlit volumetric white cumulus clouds (zero haze)
   const skyLoader = new THREE.TextureLoader();
   const skyPanoramaMap = skyLoader.load(skyPanoramaUrl);
   skyPanoramaMap.colorSpace = THREE.SRGBColorSpace;
-  skyPanoramaMap.wrapS = THREE.MirroredRepeatWrapping;
+  skyPanoramaMap.wrapS = THREE.RepeatWrapping;
   skyPanoramaMap.wrapT = THREE.ClampToEdgeWrapping;
   skyPanoramaMap.anisotropy = maxAniso;
 
@@ -1135,7 +1162,7 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     },
   ]);
   applyPhotoPbrToCanvasSet(realBarkUrl, [
-    { albedo: bark.map, normal: bark.normal, normalStrength: 4.2 },
+    { albedo: bark.map, normal: bark.normal, normalStrength: 4.4 },
   ]);
   applyPhotoPbrToCanvasSet(realMarbleUrl, [
     {
@@ -1143,7 +1170,7 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
       normal: obsidianMarble.normal,
       roughness: obsidianMarble.roughness,
       tint: [0.95, 0.94, 0.92],
-      normalStrength: 2.4,
+      normalStrength: 2.6,
       roughMin: 0.14,
       roughMax: 0.44,
     },
@@ -1162,19 +1189,40 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
       albedo: limestone.map,
       normal: limestone.normal,
       roughness: limestone.roughness,
-      tint: [0.96, 0.93, 0.88],
-      normalStrength: 3.2,
-      roughMin: 0.44,
-      roughMax: 0.78,
+      tint: [0.97, 0.94, 0.89],
+      normalStrength: 3.8,
+      roughMin: 0.46,
+      roughMax: 0.82,
     },
     {
       albedo: travertine.map,
       normal: travertine.normal,
       roughness: travertine.roughness,
-      tint: [0.95, 0.88, 0.78],
-      normalStrength: 3.5,
-      roughMin: 0.42,
-      roughMax: 0.80,
+      tint: [0.95, 0.89, 0.80],
+      normalStrength: 4.1,
+      roughMin: 0.44,
+      roughMax: 0.84,
+    },
+  ]);
+  applyPhotoPbrToCanvasSet(realFlagstoneUrl, [
+    {
+      albedo: flagstoneMap,
+      normal: flagstoneNormal,
+      roughness: flagstoneRoughness,
+      tint: [0.96, 0.94, 0.90],
+      normalStrength: 4.2,
+      roughMin: 0.56,
+      roughMax: 0.90,
+    },
+  ]);
+  applyPhotoPbrToCanvasSet(realFabricUrl, [
+    {
+      albedo: fabricWeaveMap,
+      normal: fabricWeaveNormal,
+      roughness: fabricWeaveRoughness,
+      normalStrength: 3.4,
+      roughMin: 0.68,
+      roughMax: 0.94,
     },
   ]);
   applyPhotoPbrToCanvasSet(realMeadowUrl, [
@@ -1182,10 +1230,10 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
       albedo: groundMap,
       normal: groundNormal,
       roughness: groundRoughness,
-      tint: [0.88, 0.90, 0.82],
-      normalStrength: 3.8,
-      roughMin: 0.72,
-      roughMax: 0.96,
+      tint: [0.94, 0.96, 0.88],
+      normalStrength: 4.4,
+      roughMin: 0.74,
+      roughMax: 0.98,
     },
   ]);
 
@@ -1229,6 +1277,12 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     groundMap,
     groundNormal,
     groundRoughness,
+    flagstoneMap,
+    flagstoneNormal,
+    flagstoneRoughness,
+    fabricWeaveMap,
+    fabricWeaveNormal,
+    fabricWeaveRoughness,
     skyPanoramaMap,
   ];
 
@@ -1274,6 +1328,12 @@ export function generateProceduralTextures(maxAniso: number): ProceduralTextureP
     groundMap,
     groundNormal,
     groundRoughness,
+    flagstoneMap,
+    flagstoneNormal,
+    flagstoneRoughness,
+    fabricWeaveMap,
+    fabricWeaveNormal,
+    fabricWeaveRoughness,
     skyPanoramaMap,
     art,
     disposeAll: () => {
