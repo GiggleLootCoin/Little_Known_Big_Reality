@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -634,7 +635,14 @@ async function startServer() {
     res.status(404).json({ error: 'API route not found.' });
   });
 
-  if (!isProd) {
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distPath, 'index.html');
+  // Serve the bundled dist/ build whenever available (unless USE_VITE_DEV=true) so the
+  // preview loads in ~10 cached requests (~550KB gzipped JS) instead of 50+ unbundled dev modules
+  // that can trip reverse-proxy rate limits.
+  const serveBuiltDist = isProd || (process.env.USE_VITE_DEV !== 'true' && fs.existsSync(distIndex));
+
+  if (!serveBuiltDist) {
     // Cache raw static image/icon responses in dev so repeated refreshes don't burst the preview proxy.
     app.use((req, res, next) => {
       if (
@@ -653,7 +661,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     const staticOpts = {
       maxAge: '1h',
       setHeaders: (res: express.Response, filePath: string) => {
@@ -674,7 +681,7 @@ async function startServer() {
         return;
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(distIndex);
     });
   }
 
