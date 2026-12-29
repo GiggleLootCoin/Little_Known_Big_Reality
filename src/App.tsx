@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   BookOpen,
+  CheckCircle2,
   ChevronRight,
   Clock,
   Compass,
+  Cpu,
   ExternalLink,
   Eye,
   EyeOff,
+  Gamepad2,
   Gem,
   Globe,
+  GraduationCap,
   Library,
   Loader2,
   Mic,
@@ -23,9 +26,11 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ARTIFACTS,
+  CharacterDef,
   CHARACTERS,
   DISCOVERY_NODES,
   getCharacterVoice,
@@ -37,7 +42,8 @@ import {
   VoiceName,
 } from './game/data';
 import { EngineSnapshot, SanctuaryEngine } from './game/engine';
-import mockupImgUrl from './assets/images/hero_sanctuary_vista_1798541883573.jpg';
+import { CinematicLoader } from './components/CinematicLoader';
+import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
 
 const FREQUENCY_PRESETS = [
   { hz: 396, label: '396 Hz · Grounding' },
@@ -60,8 +66,9 @@ const ERA_PRESETS = [
 const TOTAL_RECORDS = DISCOVERY_NODES.length;
 const TOTAL_ARTIFACTS = ARTIFACTS.length;
 const TOTAL_VOICES = CHARACTERS.length;
+const TOTAL_TECH = TECH_STATIONS.length;
 
-type JournalTab = 'voices' | 'scrolls' | 'artifacts' | 'records';
+type JournalTab = 'voices' | 'tech' | 'scrolls' | 'artifacts' | 'records';
 
 export interface ChatCitation {
   url: string;
@@ -97,8 +104,15 @@ export default function App() {
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsReqIdRef = useRef(0);
   const lastSpokenRef = useRef<{ text: string; voice: VoiceName; style: string } | null>(null);
+  const pendingMentorQuestionRef = useRef<{ charId: string; question: string } | null>(null);
 
   const [webglFailed, setWebglFailed] = useState(false);
+  const [loadProgress, setLoadProgress] = useState(6);
+  const [loadStage, setLoadStage] = useState('Awakening the Four Gates…');
+  const [loadingFading, setLoadingFading] = useState(false);
+  const [loadingDismissed, setLoadingDismissed] = useState(false);
+  const [minIntroElapsed, setMinIntroElapsed] = useState(false);
+  const [techFeedback, setTechFeedback] = useState<{ stationId: string; text: string; isMastery: boolean } | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalTab, setJournalTab] = useState<JournalTab>('voices');
@@ -155,7 +169,10 @@ export default function App() {
     discoveredIds: [],
     metIds: [],
     artifactIds: [],
+    discoveredTechIds: [],
+    masteredTechIds: [],
     techFrequencies: {},
+    techPowerLevels: {},
     nearbyNode: null,
     nearbyCharacter: null,
     nearbyLectern: null,
@@ -179,6 +196,7 @@ export default function App() {
     nearCampfire: false,
     sittingAtFire: false,
     pointerLocked: false,
+    gamepadConnected: false,
     veilFlash: 0,
     finaleActive: false,
     cameraMode: 'first-person',
@@ -257,6 +275,29 @@ export default function App() {
     setIsTouchDevice(touchCapable);
   }, []);
 
+  // Ensure the animated full-screen key-artwork intro plays smoothly like a cinematic trailer
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setMinIntroElapsed(true);
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Cross-fade into the live 3D title screen once both WebGL loading and minimum intro beat complete
+  useEffect(() => {
+    if (loadingDismissed || loadingFading || loadProgress < 100 || !minIntroElapsed) return;
+    setLoadingFading(true);
+    const timer = window.setTimeout(() => {
+      setLoadingDismissed(true);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [loadProgress, minIntroElapsed, loadingFading, loadingDismissed]);
+
+  const dismissLoadingNow = useCallback(() => {
+    setLoadingFading(true);
+    window.setTimeout(() => setLoadingDismissed(true), 420);
+  }, []);
+
   useEffect(() => {
     if (!mountRef.current) return;
     const engine = new SanctuaryEngine(mountRef.current, {
@@ -265,6 +306,19 @@ export default function App() {
       },
       onWebGLFallback: () => {
         setWebglFailed(true);
+        setLoadingDismissed(true);
+      },
+      onLoadProgress: (progress, stage) => {
+        setLoadProgress(Math.max(0, Math.min(100, Math.round(progress))));
+        if (stage) setLoadStage(stage);
+      },
+      onMentorTeach: (character, question) => {
+        setJournalOpen(false);
+        setRealmsOpen(false);
+        setTimeModalOpen(false);
+        setAudioMenuOpen(false);
+        setTechFeedback(null);
+        pendingMentorQuestionRef.current = { charId: character.id, question };
       },
       onTimeMachineOpen: () => {
         setJournalOpen(false);
@@ -361,6 +415,12 @@ export default function App() {
     setChatError(null);
     setChatInput('');
     if (ch) {
+      const pending = pendingMentorQuestionRef.current;
+      if (pending && pending.charId === ch.id) {
+        pendingMentorQuestionRef.current = null;
+        void sendCharacterMessage(pending.question, ch);
+        return;
+      }
       const existing = chatByChar[ch.id];
       if (!existing || existing.length === 0) {
         fetchCharacterGreeting(ch);
@@ -386,6 +446,15 @@ export default function App() {
     greetRequestIdRef.current++;
     setGreetLoading(false);
   }, [snap.activeCharacter?.id, snap.activeTimeGuest?.id, fetchCharacterGreeting]);
+
+  // Clear tech toast feedback when closing or switching stations
+  useEffect(() => {
+    if (!snap.activeTech) {
+      setTechFeedback(null);
+    } else if (techFeedback && techFeedback.stationId !== snap.activeTech.id) {
+      setTechFeedback(null);
+    }
+  }, [snap.activeTech?.id]);
 
   // Auto-scroll live dialogue transcript
   useEffect(() => {
@@ -572,12 +641,12 @@ export default function App() {
   }, [snap.activeCharacter?.id, snap.activeTimeGuest?.id]);
 
   // Live AI conversation send handler (supports streaming & live Google Search citations)
-  const sendCharacterMessage = async (textToSend: string) => {
-    const ch = snap.activeCharacter;
-    const guest = snap.activeTimeGuest;
+  const sendCharacterMessage = async (textToSend: string, overrideChar?: CharacterDef) => {
+    const ch = overrideChar || snap.activeCharacter;
+    const guest = overrideChar ? null : snap.activeTimeGuest;
     const targetId = ch?.id || guest?.id;
     const trimmed = textToSend.trim();
-    if (!targetId || !trimmed || chatLoading || greetLoading) return;
+    if (!targetId || !trimmed || chatLoading || (!overrideChar && greetLoading)) return;
 
     // Pause mic while transmitting
     try {
@@ -856,6 +925,7 @@ export default function App() {
   const recordCount = snap.discoveredIds.length;
   const artifactCount = snap.artifactIds.length;
   const metCount = snap.metIds.length;
+  const masteredTechCount = snap.masteredTechIds.length;
   const showOverlayCard = Boolean(
     snap.activeNode ||
       snap.activeCharacter ||
@@ -931,67 +1001,74 @@ export default function App() {
         />
       )}
 
-      {/* TITLE SCREEN OVERLAY */}
-      {snap.mode === 'title' && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-between py-12 sm:py-16 px-6 pointer-events-none">
-          {/* Subtle atmospheric edge gradients so display typography reads effortlessly over golden-hour WebGL */}
+      {/* FULL-SCREEN ANIMATED KEY-ARTWORK LOADING SCREEN */}
+      {!loadingDismissed && !webglFailed && (
+        <CinematicLoader
+          progress={loadProgress}
+          stage={loadStage}
+          fadingOut={loadingFading}
+          onEnterNow={dismissLoadingNow}
+        />
+      )}
+
+      {/* TITLE / LANDING SCREEN OVERLAY */}
+      {snap.mode === 'title' && loadingDismissed && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-between py-10 sm:py-14 px-6 pointer-events-none">
+          {/* High-contrast atmospheric scrims so crisp display type reads vividly over real-time 3D */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-64"
+            className="pointer-events-none absolute inset-x-0 top-0 h-72"
             style={{
-              background: 'linear-gradient(180deg, rgba(6,10,18,0.56) 0%, rgba(6,10,18,0.22) 55%, rgba(6,10,18,0) 100%)',
+              background: 'linear-gradient(180deg, rgba(5,8,14,0.72) 0%, rgba(5,8,14,0.34) 55%, rgba(5,8,14,0) 100%)',
             }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-64"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-72"
             style={{
-              background: 'linear-gradient(0deg, rgba(6,10,18,0.68) 0%, rgba(6,10,18,0.26) 52%, rgba(6,10,18,0) 100%)',
+              background: 'linear-gradient(0deg, rgba(5,8,14,0.82) 0%, rgba(5,8,14,0.42) 55%, rgba(5,8,14,0) 100%)',
             }}
           />
 
-          <div className="relative z-10 flex flex-col items-center text-center mt-6 sm:mt-10 animate-veil-in">
-            <svg
-              width="48"
-              height="26"
-              viewBox="0 0 48 26"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              className="mb-5 opacity-85"
-              aria-hidden="true"
-            >
-              <circle cx="18" cy="13" r="10.25" stroke="#e8cf9b" strokeWidth="1" />
-              <circle cx="30" cy="13" r="10.25" stroke="#e8cf9b" strokeWidth="1" />
-              <circle cx="24" cy="13" r="1.4" fill="#f3e1b9" />
-            </svg>
+          <div className="relative z-10 flex flex-col items-center text-center mt-2 sm:mt-6 animate-veil-in max-w-4xl">
+            <img
+              src={lkbrKeyartUrl}
+              alt="Little Known Big Reality emblem"
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-[#f5d88b]/70 shadow-[0_14px_40px_rgba(0,0,0,0.72),0_0_24px_rgba(255,204,88,0.28)] mb-4"
+            />
+            <div className="flex items-center gap-3 mb-3">
+              <span className="w-8 h-px bg-[#e8cf9b]/70" aria-hidden="true" />
+              <span className="font-mono-tech text-[10px] sm:text-[11px] font-medium tracking-[0.3em] uppercase text-[#f3dfb6] text-shadow-soft">
+                Interactive 3D Odyssey
+              </span>
+              <span className="w-8 h-px bg-[#e8cf9b]/70" aria-hidden="true" />
+            </div>
 
             <h1
-              className="font-display text-[#faf6ee] font-medium tracking-[0.04em] leading-[1.03] text-shadow-cinema"
+              className="font-display text-[#ffffff] font-semibold tracking-[0.06em] leading-[1.06] text-shadow-cinema"
               style={{
-                fontSize: 'clamp(2.75rem, 6.8vw, 5.4rem)',
+                fontSize: 'clamp(2.35rem, 6.2vw, 4.9rem)',
                 textWrap: 'balance',
               }}
             >
               Little Known Big Reality
             </h1>
 
-            <div className="w-16 h-px bg-[#e8cf9b]/60 my-5" aria-hidden="true" />
-
-            <p className="font-display italic text-lg sm:text-xl text-[#efe6d4]/90 tracking-[0.03em] text-shadow-cinema">
-              Explore the hidden. Question the known.
+            <p className="mt-4 font-body text-sm sm:text-base font-medium text-[#f2ece0] tracking-[0.04em] text-shadow-soft max-w-xl">
+              Explore the hidden. Question the known. Master ancient instruments alongside living minds.
             </p>
           </div>
 
-          <div className="relative z-10 flex flex-col items-center gap-5 mb-2 sm:mb-6 pointer-events-auto animate-gentle-in">
+          <div className="relative z-10 flex flex-col items-center gap-5 mb-1 sm:mb-3 pointer-events-auto animate-gentle-in w-full max-w-2xl">
             <button
               type="button"
               onClick={() => engineRef.current?.startExperience()}
-              className="px-14 py-3.5 rounded-md border border-[#e8cf9b]/75 bg-[#0c0f15]/82 text-[#faf6ee] font-body text-[12px] font-medium tracking-[0.26em] uppercase shadow-[0_14px_40px_rgba(0,0,0,0.55)] transition-all duration-200 hover:bg-[#e8cf9b] hover:text-[#0d1016] hover:border-[#f3e1b9] focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
+              className="px-14 py-4 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.26em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
             >
-              Step In
+              Enter Sanctuary
             </button>
 
-            <div className="flex items-center gap-7 text-[11px] font-medium tracking-[0.2em] uppercase text-[#e6dfd2]/82">
+            <div className="flex items-center gap-7 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#f5efe4] text-shadow-soft">
               <button
                 type="button"
                 onClick={() => {
@@ -1005,9 +1082,9 @@ export default function App() {
                 }}
                 className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
               >
-                Prologue
+                Prologue &amp; Wisdom
               </button>
-              <span aria-hidden="true" className="w-px h-3 bg-white/25" />
+              <span aria-hidden="true" className="w-px h-3.5 bg-white/35" />
               <button
                 type="button"
                 onClick={() => setMockupOpen(true)}
@@ -1015,6 +1092,18 @@ export default function App() {
               >
                 Vision Concept
               </button>
+            </div>
+
+            <div className="pt-3 border-t border-white/18 w-full flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 font-mono-tech text-[10px] tracking-[0.14em] uppercase text-[#e6dfd2]/90 text-shadow-soft">
+              <span>8 Realms</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>Living AI Minds</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>7 Ancient Instruments</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>Generative Score</span>
+              <span aria-hidden="true" className="opacity-45 hidden sm:inline">·</span>
+              <span className="hidden sm:inline">Controller Ready</span>
             </div>
           </div>
         </div>
@@ -1076,8 +1165,8 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-4 text-[14px] leading-[1.75] text-[#d6d1c6] font-body font-light">
-              <p className="font-display italic text-xl text-[#f0d9a8] leading-snug">
+            <div className="space-y-4 text-[14.5px] leading-[1.75] text-[#e5e0d6] font-body font-normal">
+              <p className="font-display text-lg font-medium text-[#f0d9a8] leading-snug tracking-[0.03em]">
                 Explore the hidden. Question the known. Discover the unexpected.
               </p>
               <p>What if the world held more secrets than anyone ever thought to look for?</p>
@@ -1233,8 +1322,8 @@ export default function App() {
               </button>
             </div>
             <img
-              src={mockupImgUrl}
-              alt="Little Known Big Reality sanctuary visual concept"
+              src={lkbrKeyartUrl}
+              alt="Little Known Big Reality official key artwork"
               className="w-full h-auto max-h-[75vh] object-contain rounded-lg"
             />
           </div>
@@ -1261,20 +1350,35 @@ export default function App() {
             <div className="flex items-start justify-between gap-4">
               {/* Unboxed Editorial Realm Header */}
               <div className="select-none text-shadow-cinema">
-                <div className="font-display text-2xl sm:text-[26px] font-medium tracking-[0.04em] leading-none text-[#faf6ee]">
-                  {realmMeta.name}
+                <div className="font-display text-xl sm:text-2xl font-semibold tracking-[0.06em] leading-none text-[#ffffff] flex items-center gap-2.5">
+                  <span>{realmMeta.name}</span>
+                  {snap.gamepadConnected && (
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono-tech text-[9px] tracking-[0.14em] uppercase ${accentText}`}
+                      title="Game controller connected"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      <span className="hidden lg:inline">Pad</span>
+                    </span>
+                  )}
                 </div>
-                <div className="mt-1.5 font-mono-tech text-[10px] sm:text-[11px] tracking-[0.1em] uppercase text-white/78 flex flex-wrap items-center gap-2">
+                <div className="mt-1.5 font-mono-tech text-[10px] sm:text-[11px] font-medium tracking-[0.1em] uppercase text-[#f0ebe1]/90 flex flex-wrap items-center gap-2">
+                  <span title="Ancient tech mastered">
+                    {masteredTechCount}/{TOTAL_TECH} Tech
+                  </span>
+                  <span aria-hidden="true" className="opacity-45">
+                    ·
+                  </span>
                   <span title="Resonant records">
                     {recordCount}/{TOTAL_RECORDS} Records
                   </span>
-                  <span aria-hidden="true" className="opacity-40">
+                  <span aria-hidden="true" className="opacity-45 hidden sm:inline">
                     ·
                   </span>
                   <span title="Murals & hidden treasures" className="hidden sm:inline">
-                    {artifactCount}/{TOTAL_ARTIFACTS} Treasures
+                    {artifactCount}/{TOTAL_ARTIFACTS} Artifacts
                   </span>
-                  <span aria-hidden="true" className="opacity-40 hidden md:inline">
+                  <span aria-hidden="true" className="opacity-45 hidden md:inline">
                     ·
                   </span>
                   <span title="Voices met" className="hidden md:inline">
@@ -1566,7 +1670,7 @@ export default function App() {
                 </button>
               </div>
 
-              <p className="text-[13px] font-light text-white/75 leading-relaxed mb-5">
+              <p className="text-[13px] font-normal text-white/75 leading-relaxed mb-5">
                 Dial any year across antiquity, golden ages, or the distant future—and optionally name someone you wish
                 to meet face-to-face by the Chronos Gate.
               </p>
@@ -1712,7 +1816,7 @@ export default function App() {
                             </span>
                           )}
                         </div>
-                        <div className="text-xs font-light text-white/62 mt-0.5 truncate">{r.subtitle}</div>
+                        <div className="text-xs font-normal text-white/62 mt-0.5 truncate">{r.subtitle}</div>
                       </div>
                       <div className="text-right shrink-0 flex items-center gap-3">
                         <span className="font-mono-tech text-[10px] tracking-[0.06em] text-white/55">
@@ -1752,10 +1856,11 @@ export default function App() {
               </div>
 
               {/* Minimal Underline Tabs */}
-              <div className="flex items-center gap-6 border-b border-white/10 text-xs tracking-[0.06em] mt-3 mb-5 overflow-x-auto">
+              <div className="flex items-center gap-5 border-b border-white/10 text-xs font-medium tracking-[0.06em] mt-3 mb-5 overflow-x-auto">
                 {(
                   [
                     { id: 'voices', label: 'Voices', count: `${metCount}/${TOTAL_VOICES}` },
+                    { id: 'tech', label: 'Ancient Tech', count: `${masteredTechCount}/${TOTAL_TECH}` },
                     { id: 'scrolls', label: 'Scrolls', count: `${savedScrolls.length}` },
                     { id: 'artifacts', label: 'Artifacts', count: `${artifactCount}/${TOTAL_ARTIFACTS}` },
                     { id: 'records', label: 'Records', count: `${recordCount}/${TOTAL_RECORDS}` },
@@ -1765,19 +1870,100 @@ export default function App() {
                     key={tab.id}
                     type="button"
                     onClick={() => setJournalTab(tab.id)}
-                    className={`pb-3 border-b transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2 ${
+                    className={`pb-3 border-b-2 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2 ${
                       journalTab === tab.id
-                        ? `border-[#e8cf9b] text-[#faf6ee] font-medium`
-                        : 'border-transparent text-white/55 hover:text-white/85'
+                        ? `border-[#e8cf9b] text-[#ffffff] font-semibold`
+                        : 'border-transparent text-white/60 hover:text-white'
                     }`}
                   >
                     <span>{tab.label}</span>
-                    <span className="font-mono-tech text-[10px] opacity-65">{tab.count}</span>
+                    <span className="font-mono-tech text-[10px] opacity-75">{tab.count}</span>
                   </button>
                 ))}
               </div>
 
               <div className="overflow-y-auto pr-1 flex-1 space-y-4">
+                {journalTab === 'tech' && (
+                  <div className="divide-y divide-white/10">
+                    {TECH_STATIONS.map((st) => {
+                      const discovered = snap.discoveredTechIds.includes(st.id);
+                      const mastered = snap.masteredTechIds.includes(st.id);
+                      const sameRealm = snap.realm === st.realm;
+                      const currentHz = snap.techFrequencies[st.id] ?? st.defaultHz;
+                      return (
+                        <div key={st.id} className="py-4 first:pt-0 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-display text-lg font-semibold text-[#faf6ee]">
+                                  {st.name}
+                                </span>
+                                {mastered ? (
+                                  <span className="inline-flex items-center gap-1 font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#5eead4]">
+                                    <CheckCircle2 className="w-3 h-3" /> Mastered
+                                  </span>
+                                ) : discovered ? (
+                                  <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#f0d9a8]">
+                                    Discovered · {currentHz} Hz
+                                  </span>
+                                ) : (
+                                  <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-white/45">
+                                    Unvisited
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`font-mono-tech text-[10px] uppercase tracking-[0.1em] ${accentText} mt-0.5`}>
+                                {REALM_META[st.realm].name} · {st.category} · Target {st.masteryHz} Hz
+                              </div>
+                            </div>
+                            {sameRealm ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setJournalOpen(false);
+                                  engineRef.current?.learnTechWithMentor(st.id);
+                                }}
+                                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border ${accentBorder} bg-white/6 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#faf6ee] hover:bg-[#e8cf9b] hover:text-[#0b0e14] transition-colors cursor-pointer`}
+                              >
+                                <GraduationCap className="w-3.5 h-3.5" />
+                                <span>Ask {st.mentorName.split(' ')[0]}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setJournalOpen(false);
+                                  engineRef.current?.travelToRealm(st.realm);
+                                }}
+                                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-white/15 bg-white/4 text-[10px] font-medium uppercase tracking-[0.1em] text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span>Visit Realm</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[13px] font-normal text-white/82 leading-relaxed">
+                            {st.description}
+                          </p>
+                          <div className="pt-1 text-xs text-white/70 space-y-1">
+                            {st.howToUseSteps.map((step, idx) => (
+                              <div key={idx} className="flex items-start gap-2">
+                                <span className={`font-mono-tech text-[10px] ${accentText} shrink-0 mt-0.5`}>
+                                  0{idx + 1}
+                                </span>
+                                <span>{step}</span>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="text-[11px] font-medium text-white/60 pt-1">
+                            Mentor: <span className="text-[#faf6ee]">{st.mentorName}</span> ({st.mentorRole})
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {journalTab === 'voices' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
                     {CHARACTERS.map((ch) => {
@@ -1796,7 +1982,7 @@ export default function App() {
                             {ch.role}
                           </div>
                           {met && (
-                            <p className="text-xs font-light leading-relaxed text-white/78 mt-2">{ch.journalSummary}</p>
+                            <p className="text-xs font-normal leading-relaxed text-white/78 mt-2">{ch.journalSummary}</p>
                           )}
                         </div>
                       );
@@ -1807,7 +1993,7 @@ export default function App() {
                 {journalTab === 'scrolls' && (
                   <div className="divide-y divide-white/8">
                     {savedScrolls.length === 0 ? (
-                      <p className="text-sm font-light text-white/60 py-8 text-center">
+                      <p className="text-sm font-normal text-white/60 py-8 text-center">
                         Approach any library lectern across the eight realms to draw an original manuscript.
                       </p>
                     ) : (
@@ -1819,7 +2005,7 @@ export default function App() {
                               {sc.realmName} · {sc.frequencyHz} Hz
                             </span>
                           </div>
-                          <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">{sc.content}</p>
+                          <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">{sc.content}</p>
                         </div>
                       ))
                     )}
@@ -1844,7 +2030,7 @@ export default function App() {
                             {artifactKindLabel(art.kind)}
                           </div>
                           {found && (
-                            <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">
+                            <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">
                               {art.description}
                             </p>
                           )}
@@ -1869,7 +2055,7 @@ export default function App() {
                             </span>
                           </div>
                           {unlocked && (
-                            <p className="text-[13px] font-light leading-relaxed text-white/80 mt-1.5">{node.insight}</p>
+                            <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">{node.insight}</p>
                           )}
                         </div>
                       );
@@ -1906,7 +2092,7 @@ export default function App() {
                             {displayName}
                           </h2>
                           {guest && (
-                            <div className="text-xs font-light text-[#92e2ec]/85 mt-1">{guest.eraAtmosphere}</div>
+                            <div className="text-xs font-normal text-[#92e2ec]/85 mt-1">{guest.eraAtmosphere}</div>
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -1978,8 +2164,8 @@ export default function App() {
                             <div
                               className={`text-[14.5px] leading-[1.68] ${
                                 msg.role === 'user'
-                                  ? `text-right ${accentText} italic font-light`
-                                  : 'text-left text-[#f0ebe1] font-light'
+                                  ? `text-right ${accentText} italic font-normal`
+                                  : 'text-left text-[#f0ebe1] font-normal'
                               }`}
                             >
                               {msg.role === 'user' ? `“${msg.text}”` : msg.text}
@@ -2009,7 +2195,7 @@ export default function App() {
                         {/* Calm static hands-free listening line */}
                         {handsFree && (
                           <div className="rounded-md border border-[#5eead4]/30 bg-[#0d2a29]/45 px-3.5 py-2 text-xs flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2 text-[#99f6e4] font-light overflow-hidden">
+                            <div className="flex items-center gap-2 text-[#99f6e4] font-normal overflow-hidden">
                               <Mic className="w-3.5 h-3.5 shrink-0" />
                               <span className="truncate">
                                 {speaking
@@ -2030,7 +2216,7 @@ export default function App() {
                         )}
 
                         {(greetLoading || chatLoading) && (
-                          <div className="flex items-center gap-2 text-xs font-light text-white/65 py-1">
+                          <div className="flex items-center gap-2 text-xs font-normal text-white/65 py-1">
                             <Loader2 className={`w-3.5 h-3.5 animate-spin ${accentText}`} />
                             <span>
                               {greetLoading
@@ -2066,7 +2252,7 @@ export default function App() {
                                 key={label}
                                 type="button"
                                 onClick={() => sendCharacterMessage(label)}
-                                className="text-left px-3 py-2 rounded-md border border-white/12 bg-white/3 text-xs font-light text-white/85 leading-snug hover:bg-white/8 hover:border-white/25 hover:text-white transition-colors cursor-pointer flex-1"
+                                className="text-left px-3 py-2 rounded-md border border-white/12 bg-white/3 text-xs font-normal text-white/85 leading-snug hover:bg-white/8 hover:border-white/25 hover:text-white transition-colors cursor-pointer flex-1"
                               >
                                 {label}
                               </button>
@@ -2088,7 +2274,7 @@ export default function App() {
                           onChange={(e) => setChatInput(e.target.value)}
                           placeholder={`Ask ${displayName} anything…`}
                           disabled={chatLoading || greetLoading}
-                          className="flex-1 bg-white/5 border border-white/14 rounded-md px-3.5 py-2 text-sm font-light text-white outline-none focus:border-[#e8cf9b]/65 placeholder:text-white/35 transition-colors"
+                          className="flex-1 bg-white/5 border border-white/14 rounded-md px-3.5 py-2 text-sm font-normal text-white outline-none focus:border-[#e8cf9b]/65 placeholder:text-white/35 transition-colors"
                         />
                         <button
                           type="button"
@@ -2124,7 +2310,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Interactive Resonance Tech Station Console Card */}
+            {/* Interactive Ancient Tech Workbench Card */}
             {!journalOpen &&
               !realmsOpen &&
               !timeModalOpen &&
@@ -2132,63 +2318,230 @@ export default function App() {
               !snap.activeTimeGuest &&
               snap.activeTech && (
                 <div
-                  className={`pointer-events-auto w-full max-w-xl rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-2xl max-h-[78vh] overflow-y-auto rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
                 >
                   {(() => {
                     const tech = snap.activeTech;
                     const activeHz = snap.techFrequencies[tech.id] ?? tech.defaultHz;
+                    const mastered = snap.masteredTechIds.includes(tech.id);
+                    const power = snap.techPowerLevels[tech.id] ?? (mastered ? 1 : 0.3);
+                    const powerPct = Math.round(Math.max(0, Math.min(1, power)) * 100);
+                    const distHz = Math.abs(activeHz - tech.masteryHz);
+                    const aligned = distHz <= 14;
+                    const feedback = techFeedback?.stationId === tech.id ? techFeedback : null;
+
                     return (
                       <>
-                        <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
+                        <div className="flex items-start justify-between gap-4 pb-3.5 mb-3.5 border-b border-white/12">
                           <div>
                             <div
-                              className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
+                              className={`font-mono-tech text-[10px] font-medium tracking-[0.18em] uppercase ${accentText} flex flex-wrap items-center gap-2 mb-1.5`}
                             >
-                              <Activity className="w-3 h-3" />
-                              <span>Instrument</span>
-                              <span aria-hidden="true" className="opacity-45">
-                                ·
-                              </span>
-                              <span>{activeHz} Hz Active</span>
+                              <Cpu className="w-3.5 h-3.5" />
+                              <span>{tech.category}</span>
+                              <span aria-hidden="true" className="opacity-45">·</span>
+                              {mastered ? (
+                                <span className="inline-flex items-center gap-1 text-[#5eead4]">
+                                  <CheckCircle2 className="w-3 h-3" /> Mastered
+                                </span>
+                              ) : (
+                                <span>Target {tech.masteryHz} Hz</span>
+                              )}
                             </div>
-                            <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
+                            <h2 className="font-display text-2xl sm:text-3xl font-semibold leading-tight tracking-[0.04em] text-[#ffffff]">
                               {tech.name}
                             </h2>
                           </div>
                           <button
                             type="button"
                             onClick={() => engineRef.current?.closeOverlay()}
-                            className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-md text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                             aria-label="Close instrument console"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </div>
 
-                        <p className="text-[13px] font-light leading-relaxed text-white/78 mb-4">{tech.description}</p>
+                        <p className="text-[13.5px] font-normal leading-relaxed text-[#ece6da] mb-4">
+                          {tech.description}
+                        </p>
 
-                        <div className="space-y-2">
+                        {/* Live Frequency Dial & Resonance Output */}
+                        <div className="rounded-lg border border-white/12 bg-white/4 p-4 mb-4 space-y-3">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-white/75">
+                              Harmonic Frequency Dial
+                            </span>
+                            <div className="flex items-baseline gap-2 font-mono-tech">
+                              <span className={`text-lg font-semibold ${aligned || mastered ? 'text-[#5eead4]' : accentText}`}>
+                                {activeHz} Hz
+                              </span>
+                              <span className="text-[11px] text-white/55">/ {tech.masteryHz} Hz</span>
+                            </div>
+                          </div>
+
+                          <input
+                            type="range"
+                            min={396}
+                            max={852}
+                            step={1}
+                            value={activeHz}
+                            onChange={(e) => {
+                              setTechFeedback(null);
+                              engineRef.current?.setTechFrequencyLive(tech.id, Number(e.target.value));
+                            }}
+                            className="studio-range w-full cursor-pointer"
+                            aria-label="Tune instrument frequency"
+                          />
+
+                          <div className="flex items-center justify-between gap-3 text-[11px] font-mono-tech">
+                            <span className="text-white/65">
+                              Resonance Output: <strong className="text-white">{powerPct}%</strong>
+                            </span>
+                            <span className={aligned || mastered ? 'text-[#5eead4]' : 'text-white/65'}>
+                              {mastered
+                                ? 'Harmonic Lock Active'
+                                : aligned
+                                  ? 'In Lock Range · Press Activate'
+                                  : `Offset ${distHz} Hz`}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-200"
+                              style={{
+                                width: `${powerPct}%`,
+                                background:
+                                  aligned || mastered
+                                    ? 'linear-gradient(90deg, #5eead4 0%, #f0d9a8 100%)'
+                                    : 'linear-gradient(90deg, #89e3ee 0%, #e8cf9b 100%)',
+                              }}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = engineRef.current?.activateTechStation(tech.id);
+                                if (!res) return;
+                                if (res.masteredNow) {
+                                  setTechFeedback({
+                                    stationId: tech.id,
+                                    isMastery: true,
+                                    text: `Mastery Unlocked — ${tech.masteryEffect}`,
+                                  });
+                                } else if (res.distanceHz === 0) {
+                                  setTechFeedback({
+                                    stationId: tech.id,
+                                    isMastery: true,
+                                    text: `Harmonic Beam Activated at ${tech.masteryHz} Hz.`,
+                                  });
+                                } else {
+                                  setTechFeedback({
+                                    stationId: tech.id,
+                                    isMastery: false,
+                                    text: `Charged, ${res.distanceHz} Hz off target. Slide closer to ${tech.masteryHz} Hz or consult ${tech.mentorName.split(' ')[0]}.`,
+                                  });
+                                }
+                              }}
+                              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-md font-body text-[11px] font-bold uppercase tracking-[0.16em] transition-colors cursor-pointer ${
+                                aligned || mastered
+                                  ? 'bg-[#e8cf9b] text-[#090c12] hover:bg-[#fff0c8] border border-[#f5dfa9]'
+                                  : 'bg-white/10 text-white hover:bg-white/18 border border-white/25'
+                              }`}
+                            >
+                              <Zap className="w-3.5 h-3.5" />
+                              <span>{mastered ? 'Pulse Beam' : 'Activate & Harmonize'}</span>
+                            </button>
+
+                            <span className="font-mono-tech text-[10px] text-white/55">
+                              Lock window: ±14 Hz
+                            </span>
+                          </div>
+
+                          {feedback && (
+                            <div
+                              className={`rounded-md px-3.5 py-2 text-xs font-medium border ${
+                                feedback.isMastery
+                                  ? 'border-[#5eead4]/50 bg-[#0d3533]/65 text-[#b5fbf0]'
+                                  : 'border-[#e8cf9b]/40 bg-[#2a2314]/60 text-[#f5e3be]'
+                              }`}
+                            >
+                              {feedback.text}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Preset Harmonic Modes */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
                           {tech.modes.map((mode) => {
                             const selected = activeHz === mode.hz;
                             return (
                               <button
                                 key={mode.hz}
                                 type="button"
-                                onClick={() => engineRef.current?.tuneTechStation(tech.id, mode.hz)}
-                                className={`w-full text-left px-4 py-3 rounded-md border transition-colors cursor-pointer ${
+                                onClick={() => {
+                                  setTechFeedback(null);
+                                  engineRef.current?.tuneTechStation(tech.id, mode.hz);
+                                }}
+                                className={`text-left px-3 py-2.5 rounded-md border transition-colors cursor-pointer ${
                                   selected
-                                    ? `${accentBorder} bg-white/8`
-                                    : 'border-white/10 bg-white/2 hover:bg-white/6 hover:border-white/22'
+                                    ? `${accentBorder} bg-white/10`
+                                    : 'border-white/12 bg-white/3 hover:bg-white/8 hover:border-white/25'
                                 }`}
                               >
-                                <div className="flex items-baseline justify-between gap-3">
-                                  <span className="font-display text-lg font-medium text-[#faf6ee]">{mode.label}</span>
-                                  <span className={`font-mono-tech text-[11px] ${accentText}`}>{mode.hz} Hz</span>
+                                <div className="flex items-baseline justify-between gap-2">
+                                  <span className="font-display text-sm font-semibold text-[#faf6ee] truncate">
+                                    {mode.label}
+                                  </span>
+                                  <span className={`font-mono-tech text-[10px] font-medium ${accentText} shrink-0`}>
+                                    {mode.hz}
+                                  </span>
                                 </div>
-                                <p className="text-xs font-light text-white/68 mt-0.5 leading-relaxed">{mode.effect}</p>
+                                <p className="text-[11px] font-normal text-white/70 mt-1 leading-snug">{mode.effect}</p>
                               </button>
                             );
                           })}
+                        </div>
+
+                        {/* How to Use + Dedicated Mentor Lesson */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-white/12">
+                          <div>
+                            <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-white/65 mb-2">
+                              How to Operate
+                            </div>
+                            <ol className="space-y-1.5 text-xs font-normal text-[#e5dfd3]">
+                              {tech.howToUseSteps.map((step, idx) => (
+                                <li key={idx} className="flex items-start gap-2 leading-snug">
+                                  <span className={`font-mono-tech text-[10px] font-semibold ${accentText} shrink-0 mt-0.5`}>
+                                    0{idx + 1}
+                                  </span>
+                                  <span>{step}</span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+
+                          <div className="rounded-lg border border-white/12 bg-white/4 p-3.5 flex flex-col justify-between gap-3">
+                            <div>
+                              <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[#e8cf9b] mb-1">
+                                Instrument Mentor
+                              </div>
+                              <div className="font-display text-base font-semibold text-[#ffffff]">
+                                {tech.mentorName}
+                              </div>
+                              <div className="text-[11px] font-normal text-white/70">{tech.mentorRole}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.learnTechWithMentor(tech.id)}
+                              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-md border border-[#e8cf9b]/60 bg-[#e8cf9b]/14 text-[#f7e5be] text-[11px] font-semibold uppercase tracking-[0.1em] hover:bg-[#e8cf9b] hover:text-[#0b0e14] transition-colors cursor-pointer"
+                            >
+                              <GraduationCap className="w-3.5 h-3.5" />
+                              <span>Learn from {tech.mentorName.split(' ')[0]}</span>
+                            </button>
+                          </div>
                         </div>
                       </>
                     );
@@ -2222,7 +2575,7 @@ export default function App() {
                       <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
                         {snap.activeArtifact.title}
                       </h2>
-                      <div className="text-xs font-light text-white/55 mt-0.5">{snap.activeArtifact.subtitle}</div>
+                      <div className="text-xs font-normal text-white/55 mt-0.5">{snap.activeArtifact.subtitle}</div>
                     </div>
                     <button
                       type="button"
@@ -2233,7 +2586,7 @@ export default function App() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[14px] font-light leading-[1.7] text-[#ebe5d9] mb-4">
+                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4">
                     {snap.activeArtifact.description}
                   </p>
                   <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
@@ -2277,7 +2630,7 @@ export default function App() {
                   </div>
 
                   {scrollLoading && (
-                    <div className="flex items-center gap-2.5 py-6 text-xs font-light text-white/70">
+                    <div className="flex items-center gap-2.5 py-6 text-xs font-normal text-white/70">
                       <Loader2 className={`w-3.5 h-3.5 animate-spin ${accentText}`} />
                       <span>Retrieving an unsealed manuscript from the archive…</span>
                     </div>
@@ -2294,7 +2647,7 @@ export default function App() {
                       <div className={`font-mono-tech text-[10px] uppercase tracking-[0.14em] ${accentText} mb-2.5`}>
                         {activeScroll.category} · {activeScroll.frequencyHz} Hz
                       </div>
-                      <p className="text-[14px] font-light leading-[1.72] text-[#ebe5d9] mb-4">
+                      <p className="text-[14px] font-normal leading-[1.72] text-[#ebe5d9] mb-4">
                         {activeScroll.content}
                       </p>
                       <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 mb-4`}>
@@ -2354,7 +2707,7 @@ export default function App() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[14px] font-light leading-[1.7] text-[#ebe5d9] mb-4">
+                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4">
                     {snap.activeNode.insight}
                   </p>
                   <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
@@ -2374,7 +2727,7 @@ export default function App() {
                 <p className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight mb-2">
                   The little-known truth is the big reality.
                 </p>
-                <p className="text-xs font-light leading-relaxed text-white/75 mb-5">
+                <p className="text-xs font-normal leading-relaxed text-white/75 mb-5">
                   Every realm, library, and luminous voice now resonates together in one continuous chord.
                 </p>
                 <button
@@ -2436,10 +2789,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactNearby()}
-                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs tracking-[0.04em] text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
+                  className={`pointer-events-auto inline-flex items-center gap-3 px-4 py-2.5 rounded-md text-xs font-medium tracking-[0.04em] text-[#ffffff] hover:bg-white/12 transition-colors cursor-pointer animate-gentle-in ${dockSurface}`}
                 >
                   <span className="keycap">E</span>
-                  <span>Operate {snap.nearbyTech.name}</span>
+                  <span>
+                    {snap.masteredTechIds.includes(snap.nearbyTech.id) ? 'Pulse' : 'Operate'} {snap.nearbyTech.name}
+                  </span>
                 </button>
               )}
 
@@ -2529,21 +2884,21 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactCharacterById('chief-sitting-bear')}
-                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-light text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-normal text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Chief Sitting Bear
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.interactCharacterById('grandmother-water')}
-                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-light text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/14 text-xs font-normal text-white/90 hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Grandmother Running Water
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.standFromCampfire()}
-                  className="px-3 py-1.5 rounded-md border border-white/10 text-xs font-light text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-md border border-white/10 text-xs font-normal text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Stand Up
                 </button>

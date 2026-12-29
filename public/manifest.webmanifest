@@ -1,0 +1,23 @@
+{
+  "name": "Little Known Big Reality",
+  "short_name": "Big Reality",
+  "description": "Explore the hidden. Question the known. An interactive 3D journey through eight realms, ancient instruments, and living minds.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#05070c",
+  "theme_color": "#0a0d14",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

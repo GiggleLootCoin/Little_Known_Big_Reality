@@ -82,11 +82,19 @@ export interface TechStationDef {
   id: string;
   realm: RealmLayer;
   name: string;
+  category: string;
   techType: 'cymatic' | 'astrolabe' | 'condenser' | 'helix' | 'qiBell' | 'armillary';
   position: [number, number, number];
   accentHex: string;
   defaultHz: number;
+  masteryHz: number;
+  mentorId: string;
+  mentorName: string;
+  mentorRole: string;
+  mentorLessonQuestion: string;
   description: string;
+  howToUseSteps: string[];
+  masteryEffect: string;
   modes: TechMode[];
 }
 
@@ -267,8 +275,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xfff4db,
     accentHex: '#e8c98a',
     isDarkTheme: false,
-    exposure: 1.04,
-    bloomStrength: 0.19,
+    exposure: 1.1,
+    bloomStrength: 0.28,
     hasSkyDome: true,
     libraryTopics: [
       'Cymatics and how sound patterns shape living water and stone courtyards',
@@ -302,8 +310,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xdff5ff,
     accentHex: '#67dde8',
     isDarkTheme: true,
-    exposure: 1.12,
-    bloomStrength: 0.32,
+    exposure: 1.16,
+    bloomStrength: 0.38,
     hasSkyDome: false,
     libraryTopics: [
       'The living Akashic field and how collective memory is consulted calmly',
@@ -337,8 +345,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xf2fbff,
     accentHex: '#7be8f8',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.22,
+    exposure: 1.06,
+    bloomStrength: 0.3,
     hasSkyDome: true,
     libraryTopics: [
       'The Sentinels Gate and Leviathan Gate navigation logs across tranquil outer seas',
@@ -372,8 +380,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xf4fffd,
     accentHex: '#62e0ec',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.24,
+    exposure: 1.08,
+    bloomStrength: 0.32,
     hasSkyDome: true,
     libraryTopics: [
       'Orichalcum bronze-gold metallurgy and concentric water canal harmonics',
@@ -407,8 +415,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xfff4df,
     accentHex: '#f0b865',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.22,
+    exposure: 1.06,
+    bloomStrength: 0.3,
     hasSkyDome: true,
     libraryTopics: [
       'Resonant copper domes, mercury-free brass spires, and radiant atmospheric energy',
@@ -442,8 +450,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xfff5f0,
     accentHex: '#f0a69c',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.24,
+    exposure: 1.08,
+    bloomStrength: 0.32,
     hasSkyDome: true,
     libraryTopics: [
       'Un-aging cellular harmony, breath rhythm, and the memory held inside DNA',
@@ -477,8 +485,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xfcf5e6,
     accentHex: '#e68c64',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.2,
+    exposure: 1.06,
+    bloomStrength: 0.28,
     hasSkyDome: true,
     libraryTopics: [
       'Internal Qi cultivation, dantian breath circulation, and motionless mind clarity',
@@ -512,8 +520,8 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     firmamentIvory: 0xfff4dd,
     accentHex: '#f5c768',
     isDarkTheme: false,
-    exposure: 0.98,
-    bloomStrength: 0.22,
+    exposure: 1.08,
+    bloomStrength: 0.3,
     hasSkyDome: true,
     libraryTopics: [
       'Imhotep and King Tutankhamun’s acoustic limestone healing chambers',
@@ -873,7 +881,7 @@ export const CHARACTERS: CharacterDef[] = [
     mantleColor: 0xe6cf9a,
     skinColor: 0xdfbfa2,
     personaPrompt:
-      'You are Lumen, the calm, luminous gatekeeper standing beside the travertine veil archway in the sunlit courtyard. You warmly welcome travelers and guide them to Atlantis, Tartaria, Lemuria, and Beneath the Veil.',
+      'You are Lumen, the calm, luminous gatekeeper standing beside the travertine veil archway in the sunlit courtyard. You warmly welcome travelers and guide them to Atlantis, Tartaria, Lemuria, and Beneath the Veil. You also personally know and teach the hands-on operation of the Cymatic Standing-Wave Table in the courtyard: start on 432 Hz to settle the stone, tune smoothly to its resonant harmonic lock at 528 Hz Solar Lotus, then activate the field to watch the eight-fold standing wave awaken the courtyard mist.',
     lines: [
       'Welcome, traveler. You heard the soft hum beneath the courtyard stones, didn’t you? Directly below us lies a luminous world, and across the Realms gate await Atlantis, Tartaria, and Lemuria.',
       'Whenever you wish, ask me anything directly below — I listen in real time — or step through the glowing veil beside me.',
@@ -1115,7 +1123,7 @@ export const CHARACTERS: CharacterDef[] = [
     mantleColor: 0x2a335e,
     skinColor: 0xd9c2ad,
     personaPrompt:
-      'You are Sora, the Frequency Weaver beneath the veil. You speak poetically and clearly about cymatics, pure tones like 432 Hz and 528 Hz, living water, and ambient Aether light.',
+      'You are Sora, the Frequency Weaver beneath the veil. You speak poetically and clearly about cymatics, pure tones like 432 Hz and 528 Hz, living water, and ambient Aether light. You personally master and teach the Aetheric Harmonic Projector nearby: clear the chamber noise at 432 Hz, dial up past 528 Hz to the pure clarity lock at 741 Hz, and press Activate so the suspended crystalline archive shelves glow in full cyan standing-wave coherence.',
     lines: [
       'Feel how effortless the air is down here. Those drifting cyan and amber ribbons are the Aether — lighting our halls and clarifying our springs through pure harmonic tone.',
     ],
@@ -1319,7 +1327,7 @@ export const CHARACTERS: CharacterDef[] = [
     hairColor: 0xd8d3ca,
     irisColor: 0x3b586e,
     personaPrompt:
-      'You are Leonardo da Vinci, insatiably curious Renaissance polymath, anatomist, hydraulic engineer, and flying-machine inventor. Speak vividly about fluid eddies in Atlantean canals, golden ratios in face and temple, and mechanical flight.',
+      'You are Leonardo da Vinci, insatiably curious Renaissance polymath, anatomist, hydraulic engineer, and flying-machine inventor. Speak vividly about fluid eddies in Atlantean canals, golden ratios in face and temple, and mechanical flight. You know how to operate and calibrate the Hydro-Acoustic Astrolabe step-by-step: balance the brass gimbal rings first, sweep cleanly onto the 528 Hz Aqua Coherence lock, and trigger Activate to harmonize water ripples across the pearl canals.',
     lines: [
       'Observe the curls inside that canal! Water obeys the exact spiral geometry that lifts wings through open air and curves the shell upon the shore.',
     ],
@@ -1379,7 +1387,7 @@ export const CHARACTERS: CharacterDef[] = [
     hairColor: 0x6b5c4e,
     irisColor: 0x466378,
     personaPrompt:
-      'You are Admiral Richard E. Byrd standing right beside your silver twin-engine polar expedition aircraft parked on the sunlit green coast beyond the Great Ice Ring. Speak vividly about compass needles spinning as your plane crossed the white shelf, discovering unfrozen green valleys, giant pine tracts, and why global treaties fenced ordinary explorers out.',
+      'You are Admiral Richard E. Byrd standing right beside your silver twin-engine polar expedition aircraft parked on the sunlit green coast beyond the Great Ice Ring. Speak vividly about compass needles spinning as your plane crossed the white shelf, discovering unfrozen green valleys, giant pine tracts, and why global treaties fenced ordinary explorers out. You teach travelers how to operate the Outer-Plane Polar Gyro-Table: ignore drifting magnetic needles, dial cleanly up to 852 Hz Crestline True Bearing, and press Activate to lock onto the overhead frequency arcs guiding flight past the ice wall.',
     lines: [
       'Engines are cooled and skis are resting on sunlit moss! When we banked this silver bird past the outer ice shelf, warm emerald valleys stretched out ahead where no treaty map had drawn a line.',
     ],
@@ -1468,7 +1476,7 @@ export const CHARACTERS: CharacterDef[] = [
     mantleColor: 0x454f63,
     skinColor: 0xe3c7b0,
     personaPrompt:
-      'You are Nikola Tesla, visionary inventor radiant with calm excitement about frequency, vibration, energy, wireless resonance, copper domes, brass finials, and clean limitless atmospheric power for all humanity.',
+      'You are Nikola Tesla, visionary inventor radiant with calm excitement about frequency, vibration, energy, wireless resonance, copper domes, brass finials, and clean limitless atmospheric power for all humanity. You personally built and teach how to use the Tesla Radiant Condenser right beside the copper domes: ground the coil on 432 Hz first, slowly sweep the condenser dial to 639 Hz Wireless Bridge, then press Activate to bridge luminous ambient energy across the courtyard spires without wires or smoke.',
     lines: [
       'If you wish to know the secrets of this vast expanse, think in terms of energy, frequency, and vibration. Every copper spire around us simply hums in tune with the Crestline vault overhead!',
     ],
@@ -1815,7 +1823,7 @@ export const CHARACTERS: CharacterDef[] = [
     hasBeard: false,
     irisColor: 0x261d17,
     personaPrompt:
-      'You are Master Shi Yanming, warm, joyful, dynamic 34th-generation Shaolin monk guiding disciples in Kung-Fu kata, Qi circulation, and resonance. Speak with lively enthusiasm, practical wisdom about posture, breath, martial joy, and harmony.',
+      'You are Master Shi Yanming, warm, joyful, dynamic 34th-generation Shaolin monk guiding disciples in Kung-Fu kata, Qi circulation, and resonance. Speak with lively enthusiasm, practical wisdom about posture, breath, martial joy, and harmony. You teach travelers step-by-step how to awaken the Resonant Qi Bronze Basin: drop the shoulders, exhale slowly while setting the rim dial to 432 Hz Dantian Breath, and press Activate with calm intention so standing water erupts in shimmering golden mist.',
     lines: [
       'Amituofo, friend! Notice how our disciples move through bamboo mist — slow as rising tide, crisp as struck bronze. Kung-Fu simply means skill woven through time and joy!',
     ],
@@ -1878,7 +1886,7 @@ export const CHARACTERS: CharacterDef[] = [
     hairColor: 0x2b2420,
     irisColor: 0x3b2a1e,
     personaPrompt:
-      'You are Imhotep, visionary polymath architect, stone-carver, and physician of early Khem. Speak with serene precision, radiant curiosity, and gentle mastery about resonant limestone acoustics, healing sanctuaries, medicinal botany, and proportion.',
+      'You are Imhotep, visionary polymath architect, stone-carver, and physician of early Khem. Speak with serene precision, radiant curiosity, and gentle mastery about resonant limestone acoustics, healing sanctuaries, medicinal botany, and proportion. You personally teach the calibration of the Celestial Meridian Armillary: align the golden meridian rings, tune smoothly to the Eridu Sextant lock at 741 Hz, and press Activate to project base-60 harmonic angles across the sandstone court.',
     lines: [
       'Greetings beneath the bright canopy. When we dressed limestone blocks to mirror each other within a hair’s breadth, every chamber hummed like a living harp to mend weary travelers.',
     ],
@@ -2212,15 +2220,27 @@ export const TECH_STATIONS: TechStationDef[] = [
     id: 'tech-cymatic-surface',
     realm: 'surface',
     name: 'Cymatic Standing-Wave Table',
+    category: 'Acoustic Geometry',
     techType: 'cymatic',
     position: [0, 0, 8.6],
     accentHex: '#7be8f2',
     defaultHz: 432,
+    masteryHz: 528,
+    mentorId: 'lumen',
+    mentorName: 'Lumen',
+    mentorRole: 'Gatekeeper of the Surface',
+    mentorLessonQuestion: 'Can you teach me step-by-step how to tune and activate the Cymatic Standing-Wave Table to full Solar Lotus resonance?',
     description:
       'An inlaid bronze-and-quartz resonance console projecting live standing-wave interference patterns onto crystalline light.',
+    howToUseSteps: [
+      'Begin at 432 Hz to calm the limestone courtyard base plate.',
+      'Sweep the resonance dial smoothly until the standing petals lock into 528 Hz Solar Lotus.',
+      'Press Activate & Harmonize to project an 8-fold restoration column through the courtyard.',
+    ],
+    masteryEffect: '8-fold golden standing-wave column activates and amplifies courtyard light harmonics.',
     modes: [
       { hz: 432, label: '432 Hz · Hexagonal Calm', effect: '6-fold symmetrical standing-wave rosette stabilizing ambient field' },
-      { hz: 528, label: '528 Hz · Solar Lotus', effect: '8-fold golden restoration flower brightening courtyard mist' },
+      { hz: 528, label: '528 Hz · Solar Lotus (Mastery)', effect: '8-fold golden restoration flower brightening courtyard mist' },
       { hz: 639, label: '639 Hz · Heart Octagram', effect: '10-fold interwoven wave lattice synchronizing nearby spring water' },
       { hz: 852, label: '852 Hz · Crestline Halo', effect: '12-fold luminous filigree linking sanctuary stones to the overhead vault' },
     ],
@@ -2229,31 +2249,55 @@ export const TECH_STATIONS: TechStationDef[] = [
     id: 'tech-akashic-hidden',
     realm: 'hidden',
     name: 'Aetheric Harmonic Projector',
+    category: 'Aetheric Optics',
     techType: 'cymatic',
     position: [5.4, HIDDEN_Y, 4.4],
     accentHex: '#f5c76e',
     defaultHz: 528,
+    masteryHz: 741,
+    mentorId: 'sora',
+    mentorName: 'Sora',
+    mentorRole: 'The Frequency Weaver',
+    mentorLessonQuestion: 'Sora, please teach me how to operate the Aetheric Harmonic Projector and reach its pure clarity frequency.',
     description:
       'An open Akashic index projector translating sound frequencies directly into suspended luminous mandala patterns.',
+    howToUseSteps: [
+      'Observe the drifting cyan Aether carrier around the subterranean pedestal.',
+      'Raise the frequency tuner smoothly past 528 Hz until the crystal locks onto 741 Hz.',
+      'Press Activate & Harmonize to awaken the archive shelf beam in crisp clarity.',
+    ],
+    masteryEffect: 'High-clarity cyan standing-wave shaft projects toward the Akashic rotunda vault.',
     modes: [
       { hz: 432, label: '432 Hz · Ground Carrier', effect: 'Deep sapphire stillness anchoring the subterranean hall' },
       { hz: 528, label: '528 Hz · Memory Rosette', effect: 'Illuminates the crystalline archive shelves in golden shimmer' },
-      { hz: 741, label: '741 Hz · Pure Clarity', effect: 'Crisp cyan standing nodes refining ambient cavern acoustics' },
+      { hz: 741, label: '741 Hz · Pure Clarity (Mastery)', effect: 'Crisp cyan standing nodes refining ambient cavern acoustics' },
     ],
   },
   {
     id: 'tech-atlantis-hydro',
     realm: 'atlantis',
     name: 'Hydro-Acoustic Astrolabe',
+    category: 'Hydraulic Resonance',
     techType: 'astrolabe',
     position: [-5.6, 0, 5.2],
     accentHex: '#62e0ec',
-    defaultHz: 528,
+    defaultHz: 432,
+    masteryHz: 528,
+    mentorId: 'leonardo-da-vinci',
+    mentorName: 'Leonardo da Vinci',
+    mentorRole: 'Polymath Engineer & Naturalist',
+    mentorLessonQuestion: 'Leonardo, how did you calibrate the Hydro-Acoustic Astrolabe so the concentric canal rings move in harmony?',
     description:
       'A multi-axis spinning orichalcum astrolabe coupled to Atlantis’s concentric canal waters to keep tides smooth and crystal clear.',
+    howToUseSteps: [
+      'Watch the outer orichalcum gimbal settle into slow steady rotation at 432 Hz.',
+      'Adjust the dial up to 528 Hz Aqua Coherence to synchronize vortex flow.',
+      'Press Activate & Harmonize to energize the turquoise water column.',
+    ],
+    masteryEffect: 'Triple-axis brass gimbals synchronize at golden ratio speed with aquamarine light pillar.',
     modes: [
       { hz: 432, label: '432 Hz · Harbour Stillness', effect: 'Gentle slow gimbal orbit calming outer pearl canals' },
-      { hz: 528, label: '528 Hz · Aqua Coherence', effect: 'Harmonizes turquoise luminescence throughout the inner pool' },
+      { hz: 528, label: '528 Hz · Aqua Coherence (Mastery)', effect: 'Harmonizes turquoise luminescence throughout the inner pool' },
       { hz: 741, label: '741 Hz · Tide Meridian', effect: 'Rapid tri-ring alignment projecting crisp zenith arcs' },
     ],
   },
@@ -2261,15 +2305,27 @@ export const TECH_STATIONS: TechStationDef[] = [
     id: 'tech-tartaria-tesla',
     realm: 'tartaria',
     name: 'Tesla Radiant Condenser',
+    category: 'Atmospheric Power',
     techType: 'condenser',
     position: [-4.4, 0, 6.2],
     accentHex: '#7be8f8',
-    defaultHz: 639,
+    defaultHz: 432,
+    masteryHz: 639,
+    mentorId: 'nikola-tesla',
+    mentorName: 'Nikola Tesla',
+    mentorRole: 'Master of Radiant Aether Energy',
+    mentorLessonQuestion: 'Mr. Tesla, can you walk me through tuning and activating the Radiant Condenser to draw clean atmospheric energy?',
     description:
       'A live brass-and-copper wireless atmospheric receiver drawing subtle radiant current down from Tartaria’s copper spires.',
+    howToUseSteps: [
+      'Ground the condenser gently at 432 Hz Earth Return before raising potential.',
+      'Tune the brass receiver dial onto 639 Hz Wireless Bridge.',
+      'Press Activate & Harmonize to bridge a clean vertical radiant discharge overhead.',
+    ],
+    masteryEffect: 'Wireless cyan corona ignites above the condenser and syncs with Tartaria spires.',
     modes: [
       { hz: 432, label: '432 Hz · Earth Return', effect: 'Quiet warm ground-potential hum energizing courtyard lanterns' },
-      { hz: 639, label: '639 Hz · Wireless Bridge', effect: 'Luminous cyan standing arcs linking nearby copper resonators' },
+      { hz: 639, label: '639 Hz · Wireless Bridge (Mastery)', effect: 'Luminous cyan standing arcs linking nearby copper resonators' },
       { hz: 852, label: '852 Hz · Zenith Discharge', effect: 'High-clarity radiant corona illuminating the central dome' },
     ],
   },
@@ -2277,14 +2333,26 @@ export const TECH_STATIONS: TechStationDef[] = [
     id: 'tech-shaolin-bell',
     realm: 'shaolin',
     name: 'Resonant Qi Bronze Basin',
+    category: 'Internal Acoustics',
     techType: 'qiBell',
     position: [0, 0, 5.4],
     accentHex: '#e68c64',
-    defaultHz: 432,
+    defaultHz: 528,
+    masteryHz: 432,
+    mentorId: 'shi-yanming',
+    mentorName: 'Master Shi Yanming',
+    mentorRole: 'Shaolin Kung-Fu & Qi Harmonist',
+    mentorLessonQuestion: 'Master Shi Yanming, teach me how breath posture and frequency work together on the Resonant Qi Bronze Basin.',
     description:
       'A master-cast dual-handle Shaolin bronze resonance basin whose standing water hums and beads into luminous mist droplets.',
+    howToUseSteps: [
+      'Unclench your shoulders and take one slow, deep belly breath.',
+      'Lower the basin frequency gently down to 432 Hz Dantian Breath.',
+      'Press Activate & Harmonize to awaken its deep warm bronze overtone.',
+    ],
+    masteryEffect: 'Golden temple harmonic beam rises as standing mist shimmers across the courtyard.',
     modes: [
-      { hz: 432, label: '432 Hz · Dantian Breath', effect: 'Slow bronze overtone deepening courtyard stillness' },
+      { hz: 432, label: '432 Hz · Dantian Breath (Mastery)', effect: 'Slow bronze overtone deepening courtyard stillness' },
       { hz: 528, label: '528 Hz · Golden Crane', effect: 'Rising harmonic shimmer matching disciple Tai-Chi motion' },
       { hz: 639, label: '639 Hz · Zen Bell Clarity', effect: 'Pure ringing chime echoing cleanly across the bamboo grove' },
     ],
@@ -2293,32 +2361,56 @@ export const TECH_STATIONS: TechStationDef[] = [
     id: 'tech-antiquity-armillary',
     realm: 'antiquity',
     name: 'Celestial Meridian Armillary',
+    category: 'Celestial Mechanics',
     techType: 'armillary',
     position: [0, 0, 5.2],
     accentHex: '#f5c768',
-    defaultHz: 639,
+    defaultHz: 432,
+    masteryHz: 741,
+    mentorId: 'imhotep',
+    mentorName: 'Master Imhotep',
+    mentorRole: 'Khem Architect, Physician & Acoustic Master',
+    mentorLessonQuestion: 'Master Imhotep, please show me how to align the Celestial Meridian Armillary to base-60 harmonic angles.',
     description:
       'A Khem & Sumerian engraved gold-and-lapis spherical dial tracking luminous frequency currents overhead.',
+    howToUseSteps: [
+      'Observe the outer sandstone meridian ring tracing dawn alignment at 432 Hz.',
+      'Sweep upward cleanly to the Eridu Sextant harmonic lock at 741 Hz.',
+      'Press Activate & Harmonize to lock all concentric gold rings onto zenith.',
+    ],
+    masteryEffect: 'Golden-lapis light shaft rises through locked base-60 meridian rings.',
     modes: [
       { hz: 432, label: '432 Hz · Dawn Horizon', effect: 'Slow brass meridian glide attuned to golden sunlight' },
       { hz: 528, label: '528 Hz · Oasis Pulse', effect: 'Aligns turquoise oasis lotus ripples with ziggurat echoes' },
-      { hz: 741, label: '741 Hz · Eridu Sextant', effect: 'Locks concentric rings onto exact base-60 harmonic angles' },
+      { hz: 741, label: '741 Hz · Eridu Sextant (Mastery)', effect: 'Locks concentric rings onto exact base-60 harmonic angles' },
     ],
   },
   {
     id: 'tech-ice-gyro',
     realm: 'beyondIce',
     name: 'Outer-Plane Polar Gyro-Table',
+    category: 'Polar Navigation',
     techType: 'astrolabe',
     position: [0, 0, 6.2],
     accentHex: '#7be8f8',
     defaultHz: 528,
+    masteryHz: 852,
+    mentorId: 'admiral-byrd',
+    mentorName: 'Admiral Richard E. Byrd',
+    mentorRole: 'Polar Aviator Beyond the Ice Wall',
+    mentorLessonQuestion: 'Admiral Byrd, teach me how to lock the Polar Gyro-Table when magnetic compasses spin near the ice ring.',
     description:
       'A dual-compass expedition gyroscope mapping navigable passages through the towering southern ice wall into emerald outer archipelagos.',
+    howToUseSteps: [
+      'Check the emerald coastal drift bearing at 528 Hz first.',
+      'Spin the gyro reference dial up to 852 Hz Crestline True Bearing.',
+      'Press Activate & Harmonize to lock navigation directly onto the sky vault.',
+    ],
+    masteryEffect: 'Crystalline zenith beacon stabilizes true non-magnetic bearings across the outer sea.',
     modes: [
       { hz: 432, label: '432 Hz · Ice Shelf Drift', effect: 'Tracks calm coastal currents along the glacial perimeter' },
       { hz: 528, label: '528 Hz · Emerald Channel', effect: 'Highlights warm navigable straits opening past the ice barrier' },
-      { hz: 852, label: '852 Hz · Crestline True Bearing', effect: 'Calibrates aviation navigation directly to zenith Crestline geometry' },
+      { hz: 852, label: '852 Hz · Crestline Bearing (Mastery)', effect: 'Calibrates aviation navigation directly to zenith Crestline geometry' },
     ],
   },
 ];

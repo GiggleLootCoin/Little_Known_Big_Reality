@@ -10,9 +10,9 @@
     padding: 0;
     overflow: hidden;
     touch-action: none;
-    font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: #080a0f;
-    color: #f4efe6;
+    color: #f6f2ea;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -43,11 +43,11 @@
 }
 
 .font-display {
-  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-family: 'Cinzel', Georgia, serif;
 }
 
 .font-body {
-  font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 .font-mono-tech {
@@ -166,7 +166,11 @@ input[type='range'].studio-range::-moz-range-thumb {
 }
 
 .text-shadow-cinema {
-  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.65), 0 1px 4px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 3px 28px rgba(0, 0, 0, 0.78), 0 1px 6px rgba(0, 0, 0, 0.88);
+}
+
+.text-shadow-soft {
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 @keyframes gentleFadeIn {
@@ -199,9 +203,115 @@ input[type='range'].studio-range::-moz-range-thumb {
   animation: subtleCurtain 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes slowOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes slowOrbitReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-orbit-slow {
+  animation: slowOrbit 22s linear infinite;
+}
+
+.animate-orbit-reverse {
+  animation: slowOrbitReverse 30s linear infinite;
+}
+
+@keyframes lkbrKenBurns {
+  0% {
+    transform: scale(1.0) translate3d(0%, 0%, 0);
+  }
+  33% {
+    transform: scale(1.075) translate3d(-1.4%, -1.1%, 0);
+  }
+  66% {
+    transform: scale(1.1) translate3d(1.2%, 0.7%, 0);
+  }
+  100% {
+    transform: scale(1.0) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes lkbrBgDrift {
+  0% {
+    transform: scale(1.24) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.34) translate3d(1.5%, -1.2%, 0);
+  }
+  100% {
+    transform: scale(1.24) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes goldShimmer {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+@keyframes orbBreathe {
+  0%, 100% {
+    transform: scale(0.9);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+}
+
+.animate-lkbr-kenburns {
+  animation: lkbrKenBurns 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-lkbr-bg-drift {
+  animation: lkbrBgDrift 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-gold-shimmer {
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 250, 215, 0.78) 46%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(255, 232, 148, 0.65) 56%,
+    rgba(255, 255, 255, 0) 80%
+  );
+  background-size: 220% 100%;
+  animation: goldShimmer 1.9s linear infinite;
+}
+
+.animate-orb-breathe {
+  animation: orbBreathe 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-gentle-in,
-  .animate-veil-in {
+  .animate-veil-in,
+  .animate-orbit-slow,
+  .animate-orbit-reverse,
+  .animate-lkbr-kenburns,
+  .animate-lkbr-bg-drift,
+  .animate-gold-shimmer,
+  .animate-orb-breathe {
     animation: none;
     opacity: 1;
     transform: none;

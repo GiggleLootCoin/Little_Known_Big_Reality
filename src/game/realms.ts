@@ -47,14 +47,20 @@ export interface TechStationVisual {
   group: THREE.Group;
   gimbalOuter: THREE.Mesh;
   gimbalInner: THREE.Mesh;
+  coreOrb: THREE.Mesh;
+  energyBeam: THREE.Mesh;
   holoUniforms: {
     uTime: { value: number };
     uFreq: { value: number };
+    uPower: { value: number };
+    uMastered: { value: number };
     uColor: { value: THREE.Color };
   };
   halo: THREE.Sprite;
   hitMesh: THREE.Mesh;
   activeHz: number;
+  powerLevel: number;
+  mastered: boolean;
   pulseReact: number;
 }
 
@@ -1185,14 +1191,16 @@ function createTechStationVisual(
   rim.position.y = 1.12;
   group.add(rim);
 
-  // Live GLSL Holographic Cymatic Standing-Wave Disk reacting in real time to uFreq!
+  // Live GLSL Holographic Cymatic Standing-Wave Disk reacting in real time to uFreq & uPower!
   const holoUniforms = {
     uTime: { value: 0 },
     uFreq: { value: def.defaultHz },
+    uPower: { value: 0.35 },
+    uMastered: { value: 0.0 },
     uColor: { value: accent.clone() },
   };
   const holoDisk = new THREE.Mesh(
-    new THREE.CircleGeometry(0.92, 48).rotateX(-Math.PI / 2),
+    new THREE.CircleGeometry(0.92, 64).rotateX(-Math.PI / 2),
     new THREE.ShaderMaterial({
       uniforms: holoUniforms,
       transparent: true,
@@ -1209,6 +1217,8 @@ function createTechStationVisual(
       fragmentShader: `
         uniform float uTime;
         uniform float uFreq;
+        uniform float uPower;
+        uniform float uMastered;
         uniform vec3 uColor;
         varying vec2 vUv;
         void main() {
@@ -1218,13 +1228,15 @@ function createTechStationVisual(
           float a = atan(p.y, p.x);
           // Symmetry petals scale smoothly with frequency (432->6, 528->8, 639->10, 741->11, 852->12)
           float sym = floor(4.0 + clamp((uFreq - 380.0) / 60.0, 2.0, 10.0));
-          float w = sin(r * 16.0 - uTime * 2.2) * cos(a * sym + uTime * 0.45);
-          float nodeLine = smoothstep(0.18, 0.0, abs(w));
+          float speed = 2.0 + uPower * 1.4;
+          float w = sin(r * 16.0 - uTime * speed) * cos(a * sym + uTime * (0.4 + uMastered * 0.4));
+          float nodeLine = smoothstep(0.18 + uMastered * 0.05, 0.0, abs(w));
           float ring = smoothstep(0.06, 0.0, abs(r - 0.94));
           float edge = smoothstep(1.0, 0.72, r);
-          vec3 col = mix(uColor, vec3(1.0, 0.95, 0.8), nodeLine * 0.65);
-          float alpha = (nodeLine * 0.82 + 0.16 * edge + ring * 0.9);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+          vec3 goldLock = vec3(1.0, 0.91, 0.62);
+          vec3 col = mix(uColor, goldLock, uMastered * 0.5 + nodeLine * 0.55);
+          float alpha = (nodeLine * (0.68 + uPower * 0.34) + 0.16 * edge + ring * 0.92);
+          gl_FragColor = vec4(col * (0.85 + uPower * 0.5), clamp(alpha, 0.0, 0.98));
         }
       `,
     })
@@ -1233,17 +1245,36 @@ function createTechStationVisual(
   group.add(holoDisk);
 
   // Rotating 3-Axis Instrument Gimbals above console
-  const gimbalOuter = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.026, 12, 48), brassMat);
+  const gimbalOuter = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.026, 14, 56), brassMat);
   gimbalOuter.position.y = 1.72;
   group.add(gimbalOuter);
 
-  const gimbalInner = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.022, 12, 40), brassMat);
+  const gimbalInner = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.022, 14, 48), brassMat);
   gimbalInner.position.y = 1.72;
   group.add(gimbalInner);
 
-  const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 2), new THREE.MeshBasicMaterial({ color: accent }));
+  const coreOrb = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.19, 2),
+    new THREE.MeshBasicMaterial({ color: accent })
+  );
   coreOrb.position.y = 1.72;
   group.add(coreOrb);
+
+  // Ascending vertical harmonic energy column (becomes radiant when activated/mastered)
+  const energyBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.09, 0.68, 7.6, 28, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: accent,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  energyBeam.position.y = 4.95;
+  energyBeam.visible = false;
+  group.add(energyBeam);
 
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -1270,10 +1301,14 @@ function createTechStationVisual(
     group,
     gimbalOuter,
     gimbalInner,
+    coreOrb,
+    energyBeam,
     holoUniforms,
     halo,
     hitMesh,
     activeHz: def.defaultHz,
+    powerLevel: 0.35,
+    mastered: false,
     pulseReact: 0,
   };
 }

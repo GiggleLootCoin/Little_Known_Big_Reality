@@ -880,6 +880,162 @@ export function buildDualWorld(
   outerPeaks.position.y = SURFACE_Y - 0.3;
   surfaceGroup.add(outerPeaks);
 
+  // Iconic Central Summit Peak Citadel with Radiant Halo Ring & Vertical Light Beacon
+  // (echoing the signature horizon silhouette of Little Known Big Reality key artwork)
+  const summitGroup = new THREE.Group();
+  summitGroup.position.set(0, SURFACE_Y - 0.5, -168);
+
+  const summitMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4d63,
+    roughness: 0.78,
+    metalness: 0.08,
+    flatShading: true,
+  });
+  const summitPeak = new THREE.Mesh(new THREE.ConeGeometry(42, 68, 9), summitMat);
+  summitPeak.position.y = 33;
+  summitPeak.rotation.y = 0.4;
+  summitGroup.add(summitPeak);
+
+  const snowCap = new THREE.Mesh(
+    new THREE.ConeGeometry(21, 34, 9),
+    new THREE.MeshStandardMaterial({ color: 0xe6f0fa, roughness: 0.58, metalness: 0.04, flatShading: true })
+  );
+  snowCap.position.y = 51;
+  snowCap.rotation.y = 0.4;
+  summitGroup.add(snowCap);
+
+  // Radiant halo ring hovering around the summit peak
+  const summitHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xfff0c8,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const summitHaloRing = new THREE.Mesh(new THREE.TorusGeometry(30, 1.35, 14, 72).rotateX(Math.PI / 2), summitHaloMat);
+  summitHaloRing.position.y = 63;
+  summitGroup.add(summitHaloRing);
+
+  // Vertical heavenly beacon beam piercing skyward
+  const summitBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 4.6, 150, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xfff2d2,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  summitBeam.position.y = 128;
+  summitGroup.add(summitBeam);
+  surfaceGroup.add(summitGroup);
+
+  // Four Monumental Elemental Gates framing the outer Sanctuary vistas
+  // (Golden Solar, Sapphire Ice, Emerald Verdant, Crimson Ember — echoing the key artwork)
+  const elementalGates: Array<{
+    x: number;
+    z: number;
+    rotY: number;
+    stoneHex: number;
+    glowHex: number;
+    coreHex: number;
+    trimHex: number;
+  }> = [
+    { x: -32, z: -26, rotY: 0.62, stoneHex: 0xcab693, glowHex: 0xffb83a, coreHex: 0xfff0ad, trimHex: 0xf4c86a }, // Sentinels (Gold)
+    { x: 32, z: -26, rotY: -0.62, stoneHex: 0x8eaac4, glowHex: 0x2ec4ff, coreHex: 0xd9f7ff, trimHex: 0x7fd8f5 }, // Leviathans (Sapphire)
+    { x: -36, z: 12, rotY: 1.98, stoneHex: 0x748f70, glowHex: 0x2ef078, coreHex: 0xd6ffe2, trimHex: 0x6ce39a }, // Summers (Emerald)
+    { x: 36, z: 12, rotY: -1.98, stoneHex: 0x5c4744, glowHex: 0xff4622, coreHex: 0xffd2b8, trimHex: 0xf27d52 }, // Tigers (Crimson)
+  ];
+
+  elementalGates.forEach((eg) => {
+    const gGroup = new THREE.Group();
+    gGroup.position.set(eg.x, SURFACE_Y, eg.z);
+    gGroup.rotation.y = eg.rotY;
+
+    const gStoneMat = new THREE.MeshStandardMaterial({
+      color: eg.stoneHex,
+      map: textures.travertineMap,
+      normalMap: textures.travertineNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.68,
+      metalness: 0.06,
+    });
+    const gTrimMat = new THREE.MeshStandardMaterial({
+      color: eg.trimHex,
+      roughness: 0.28,
+      metalness: 0.86,
+      emissive: new THREE.Color(eg.glowHex),
+      emissiveIntensity: 0.28,
+    });
+
+    const gPlinth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.9, 3.8), gStoneMat);
+    gPlinth.position.y = 0.45;
+    gPlinth.receiveShadow = true;
+    gPlinth.castShadow = true;
+    gGroup.add(gPlinth);
+
+    const gFrame = new THREE.Mesh(createArchFrameGeometry(4.4, 9.6, 2.75, 7.6, 1.85), gStoneMat);
+    gFrame.position.y = 0.9;
+    gFrame.castShadow = true;
+    gFrame.receiveShadow = true;
+    gGroup.add(gFrame);
+
+    const gInnerTrim = new THREE.Mesh(createArchFrameGeometry(2.96, 7.82, 2.66, 7.52, 2.02), gTrimMat);
+    gInnerTrim.position.y = 0.9;
+    gGroup.add(gInnerTrim);
+
+    // Radiant inner elemental portal membrane
+    const pShape = new THREE.Shape();
+    pShape.moveTo(-2.68, 0);
+    pShape.lineTo(-2.68, 7.52 * 0.54);
+    pShape.bezierCurveTo(-2.68, 7.52 * 0.9, -2.68 * 0.36, 7.52, 0, 7.52);
+    pShape.bezierCurveTo(2.68 * 0.36, 7.52, 2.68, 7.52 * 0.9, 2.68, 7.52 * 0.54);
+    pShape.lineTo(2.68, 0);
+    pShape.closePath();
+    const pGeo = new THREE.ShapeGeometry(pShape, 32);
+
+    const pBack = new THREE.Mesh(
+      pGeo,
+      new THREE.MeshBasicMaterial({
+        color: eg.glowHex,
+        transparent: true,
+        opacity: 0.52,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pBack.position.y = 0.9;
+    gGroup.add(pBack);
+
+    const pCore = new THREE.Mesh(
+      new THREE.CircleGeometry(2.05, 32),
+      new THREE.MeshBasicMaterial({
+        color: eg.coreHex,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pCore.position.set(0, 4.35, 0.02);
+    gGroup.add(pCore);
+
+    const gLight = new THREE.PointLight(eg.glowHex, 14, 28, 1.5);
+    gLight.position.set(0, 4.5, 1.4);
+    gGroup.add(gLight);
+
+    const gCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), gTrimMat);
+    gCrest.position.set(0, 11.4, 0);
+    gGroup.add(gCrest);
+
+    surfaceGroup.add(gGroup);
+  });
+
   const horizonTreeCard = new THREE.PlaneGeometry(16, 14);
   horizonTreeCard.translate(0, 6.4, 0);
   const horizonLeafMat = new THREE.MeshStandardMaterial({

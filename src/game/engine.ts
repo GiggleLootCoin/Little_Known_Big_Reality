@@ -32,6 +32,8 @@ export interface EngineCallbacks {
   onStateChange: (snapshot: EngineSnapshot) => void;
   onWebGLFallback?: () => void;
   onTimeMachineOpen?: () => void;
+  onLoadProgress?: (progress: number, stage: string) => void;
+  onMentorTeach?: (character: CharacterDef, question: string) => void;
 }
 
 export interface EngineSnapshot {
@@ -40,7 +42,10 @@ export interface EngineSnapshot {
   discoveredIds: string[];
   metIds: string[];
   artifactIds: string[];
+  discoveredTechIds: string[];
+  masteredTechIds: string[];
   techFrequencies: Record<string, number>;
+  techPowerLevels: Record<string, number>;
   nearbyNode: DiscoveryNodeDef | null;
   nearbyCharacter: CharacterDef | null;
   nearbyLectern: LibraryLecternDef | null;
@@ -64,6 +69,7 @@ export interface EngineSnapshot {
   nearCampfire: boolean;
   sittingAtFire: boolean;
   pointerLocked: boolean;
+  gamepadConnected: boolean;
   veilFlash: number;
   finaleActive: boolean;
   cameraMode: 'first-person' | 'cinematic' | 'overview';
@@ -341,7 +347,12 @@ export class SanctuaryEngine {
   private discoveredIds = new Set<string>();
   private metIds = new Set<string>();
   private artifactIds = new Set<string>();
+  private discoveredTechIds = new Set<string>();
+  private masteredTechIds = new Set<string>();
   private techFrequencies: Record<string, number> = {};
+  private techPowerLevels: Record<string, number> = {};
+  private gamepadConnected = false;
+  private prevGamepadButtons: boolean[] = [];
 
   private nearbyNode: NodeVisual | null = null;
   private nearbyChar: CharacterVisual | null = null;
@@ -423,6 +434,7 @@ export class SanctuaryEngine {
       const width = this.container.clientWidth || window.innerWidth;
       const height = this.container.clientHeight || window.innerHeight;
 
+      this.callbacks.onLoadProgress?.(12, 'Initializing physically based renderer');
       this.renderer = new THREE.WebGLRenderer({
         antialias: !this.isSoftwareGl,
         powerPreference: 'high-performance',
@@ -431,7 +443,7 @@ export class SanctuaryEngine {
       this.renderer.debug.checkShaderErrors = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 0.98;
+      this.renderer.toneMappingExposure = 1.02;
       // Full crisp retina clarity up to DPR 2.0
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
       this.renderer.setSize(width, height);
@@ -445,17 +457,19 @@ export class SanctuaryEngine {
       this.scene = new THREE.Scene();
       this.scene.background = SURFACE_SKY_BG.clone();
       // Subtle atmospheric perspective blends distant horizons seamlessly while keeping foreground razor-sharp
-      this.scene.fog = new THREE.FogExp2(0x8ea7c4, 0.0028);
+      this.scene.fog = new THREE.FogExp2(0x8ea7c4, 0.0026);
 
       this.camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 420);
       this.camera.position.set(0, 4.0, 15.8);
       this.camera.lookAt(0, 2.2, -6);
 
+      this.callbacks.onLoadProgress?.(28, 'Baking studio environment lighting');
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.56;
+      this.scene.environmentIntensity = 0.62;
       pmrem.dispose();
 
+      this.callbacks.onLoadProgress?.(46, 'Synthesizing high-resolution stone, flora & sky maps');
       const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
       this.textures = generateProceduralTextures(maxAniso);
 
@@ -501,11 +515,14 @@ export class SanctuaryEngine {
       this.hiddenLights = [hCyan1, hCyan2, hAmber, hViolet, hFill];
       this.hiddenLights.forEach((l) => this.scene.add(l));
 
+      this.callbacks.onLoadProgress?.(68, 'Constructing eight interconnected realms');
       this.world = buildDualWorld(this.textures, this.isSoftwareGl);
 
       for (const ts of this.world.techStations) {
         this.techFrequencies[ts.def.id] = ts.activeHz;
+        this.techPowerLevels[ts.def.id] = ts.powerLevel;
       }
+      this.callbacks.onLoadProgress?.(86, 'Calibrating cinematic shaders & acoustics');
 
       this.scene.add(this.world.surfaceGroup);
       this.scene.add(this.world.passageGroup);
@@ -576,12 +593,12 @@ export class SanctuaryEngine {
           );
           this.composer = new EffectComposer(this.renderer, rt);
           this.composer.addPass(new RenderPass(this.scene, this.camera));
-          // High-threshold HDR bloom so ONLY candle flames, golden inlays, lotuses, and crystals bloom gently
+          // Balanced HDR bloom so elemental gates, summit beacon, candle flames, and golden inlays glow richly
           this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-            0.19,
-            0.52,
-            0.90
+            0.28,
+            0.62,
+            0.80
           );
           this.bloomPass.enabled = true;
           this.composer.addPass(this.bloomPass);
@@ -598,6 +615,7 @@ export class SanctuaryEngine {
         }
       }
 
+      this.callbacks.onLoadProgress?.(100, 'Sanctuary ready');
       return true;
     } catch {
       return false;
@@ -620,6 +638,8 @@ export class SanctuaryEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('gamepadconnected', this.onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('pointerlockerror', this.onPointerLockError);
 
@@ -650,6 +670,17 @@ export class SanctuaryEngine {
   private onWindowBlur = () => {
     this.keys.clear();
     this.isDragging = false;
+  };
+
+  private onGamepadConnected = () => {
+    this.gamepadConnected = true;
+    this.emitState(true);
+  };
+
+  private onGamepadDisconnected = () => {
+    this.gamepadConnected = false;
+    this.prevGamepadButtons = [];
+    this.emitState(true);
   };
 
   private onPointerLockChange = () => {
@@ -957,13 +988,80 @@ export class SanctuaryEngine {
   public tuneTechStation(stationId: string, hz: number): void {
     const station = this.world.techStations.find((s) => s.def.id === stationId);
     if (!station) return;
-    station.activeHz = hz;
-    station.holoUniforms.uFreq.value = hz;
-    station.pulseReact = 1.0;
-    this.techFrequencies = { ...this.techFrequencies, [stationId]: hz };
-    this.audio.playTechDialClick(hz);
-    this.spawnBurst(station.def.position[0], station.def.position[1] + 1.5, station.def.position[2], station.def.accentHex, 20);
+    const clampedHz = Math.round(Math.max(396, Math.min(852, hz)));
+    station.activeHz = clampedHz;
+    station.holoUniforms.uFreq.value = clampedHz;
+    station.pulseReact = 0.72;
+    this.discoveredTechIds.add(stationId);
+    const distFromMastery = Math.abs(clampedHz - station.def.masteryHz);
+    const resonanceScore = Math.max(0.28, 1 - distFromMastery / 220);
+    station.powerLevel = Math.max(station.mastered ? 1.0 : 0.28, resonanceScore);
+    station.holoUniforms.uPower.value = station.powerLevel;
+    this.techFrequencies = { ...this.techFrequencies, [stationId]: clampedHz };
+    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
+    this.audio.playTechDialClick(clampedHz);
+    this.spawnBurst(station.def.position[0], station.def.position[1] + 1.5, station.def.position[2], station.def.accentHex, 14);
     this.emitState(true);
+  }
+
+  public setTechFrequencyLive(stationId: string, hz: number): void {
+    const station = this.world.techStations.find((s) => s.def.id === stationId);
+    if (!station) return;
+    const clampedHz = Math.round(Math.max(396, Math.min(852, hz)));
+    station.activeHz = clampedHz;
+    station.holoUniforms.uFreq.value = clampedHz;
+    const distFromMastery = Math.abs(clampedHz - station.def.masteryHz);
+    const resonanceScore = Math.max(0.25, 1 - distFromMastery / 220);
+    station.powerLevel = station.mastered ? Math.max(0.95, resonanceScore) : resonanceScore;
+    station.holoUniforms.uPower.value = station.powerLevel;
+    this.techFrequencies = { ...this.techFrequencies, [stationId]: clampedHz };
+    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
+    this.audio.setTechHum(clampedHz, 0.03 + resonanceScore * 0.045);
+    this.emitState(false);
+  }
+
+  public activateTechStation(stationId: string): { masteredNow: boolean; distanceHz: number } {
+    const station = this.world.techStations.find((s) => s.def.id === stationId);
+    if (!station) return { masteredNow: false, distanceHz: 999 };
+    this.discoveredTechIds.add(stationId);
+    const distanceHz = Math.abs(station.activeHz - station.def.masteryHz);
+    const locked = distanceHz <= 14;
+    station.pulseReact = 1.0;
+
+    if (locked) {
+      const newlyMastered = !station.mastered;
+      station.mastered = true;
+      station.activeHz = station.def.masteryHz;
+      station.powerLevel = 1.0;
+      station.holoUniforms.uFreq.value = station.def.masteryHz;
+      station.holoUniforms.uPower.value = 1.15;
+      station.holoUniforms.uMastered.value = 1.0;
+      this.masteredTechIds.add(stationId);
+      this.techFrequencies = { ...this.techFrequencies, [stationId]: station.def.masteryHz };
+      this.techPowerLevels = { ...this.techPowerLevels, [stationId]: 1.0 };
+      this.audio.playTechMastery(station.def.masteryHz);
+      this.emitAetherPulse();
+      this.spawnBurst(station.def.position[0], station.def.position[1] + 2.0, station.def.position[2], '#ffe4a0', 32);
+      this.emitState(true);
+      return { masteredNow: newlyMastered, distanceHz: 0 };
+    }
+
+    station.powerLevel = Math.max(0.35, 1 - distanceHz / 220);
+    station.holoUniforms.uPower.value = station.powerLevel;
+    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
+    this.audio.playTechActivate(station.activeHz, station.powerLevel);
+    this.spawnBurst(station.def.position[0], station.def.position[1] + 1.5, station.def.position[2], station.def.accentHex, 18);
+    this.emitState(true);
+    return { masteredNow: false, distanceHz };
+  }
+
+  public learnTechWithMentor(techId: string): void {
+    const station = this.world.techStations.find((s) => s.def.id === techId);
+    if (!station) return;
+    const mentor = this.world.characters.find((c) => c.def.id === station.def.mentorId);
+    if (!mentor) return;
+    this.activateCharacter(mentor);
+    this.callbacks.onMentorTeach?.(mentor.def, station.def.mentorLessonQuestion);
   }
 
   public playResponseTone(hz: number): void {
@@ -1019,7 +1117,7 @@ export class SanctuaryEngine {
       this.realmBlend = 0;
       this.targetBlend = 0;
       this.syncRealmVisibility();
-      this.audio.setRealmBlend(0);
+      this.audio.setRealm('surface');
     }
     this.playerPos.set(TIME_MACHINE_POS[0] - 4.0, SURFACE_Y + 1.72, TIME_MACHINE_POS[2] + 3.2);
     this.yaw = Math.atan2(-(TIME_MACHINE_POS[0] - 1.5 - this.playerPos.x), -(TIME_MACHINE_POS[2] - this.playerPos.z));
@@ -1084,7 +1182,8 @@ export class SanctuaryEngine {
     this.keys.clear();
     this.joystick = { x: 0, y: 0 };
     this.syncRealmVisibility();
-    this.audio.setRealmBlend(0);
+    this.audio.setRealm('surface');
+    this.audio.setTechHum(432, 0);
     this.emitState(true);
   }
 
@@ -1195,7 +1294,9 @@ export class SanctuaryEngine {
   }
 
   private activateTech(tv: TechStationVisual): void {
+    this.discoveredTechIds.add(tv.def.id);
     this.audio.playTechDialClick(tv.activeHz);
+    this.audio.setTechHum(tv.activeHz, 0.032 + tv.powerLevel * 0.04);
     tv.pulseReact = 1.0;
     this.clearActiveCards();
     this.activeTech = tv.def;
@@ -1380,6 +1481,7 @@ export class SanctuaryEngine {
         this.veilFlash = 0;
         this.transitionCooldown = 1.4;
         this.syncRealmVisibility();
+        this.audio.setRealm(this.realm);
         this.emitState(true);
       } else {
         this.emitState(false);
@@ -1393,8 +1495,62 @@ export class SanctuaryEngine {
       this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 34, dt);
     }
 
-    let inputForward = -this.joystick.y;
-    let inputRight = this.joystick.x;
+    // Poll Web Gamepad API for ultra-responsive console controller support
+    let gpForward = 0;
+    let gpRight = 0;
+    let gpSprint = false;
+    try {
+      const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads.find((p) => p && p.connected);
+      if (pad) {
+        if (!this.gamepadConnected) {
+          this.gamepadConnected = true;
+          this.emitState(true);
+        }
+        const dead = (v: number) => (Math.abs(v) < 0.14 ? 0 : Math.sign(v) * Math.pow((Math.abs(v) - 0.14) / 0.86, 1.35));
+        gpRight = dead(pad.axes[0] || 0);
+        gpForward = -dead(pad.axes[1] || 0);
+        const lookX = dead(pad.axes[2] || 0);
+        const lookY = dead(pad.axes[3] || 0);
+        if (Math.abs(lookX) > 0 || Math.abs(lookY) > 0) {
+          if (this.enteringFromTitle) this.enteringFromTitle = false;
+          this.targetYaw -= lookX * 2.4 * dt;
+          this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - lookY * 1.9 * dt));
+        }
+        gpSprint = Boolean(pad.buttons[7]?.pressed || pad.buttons[10]?.pressed); // RT / R2 or L3
+
+        const pressed = (idx: number) => {
+          const down = Boolean(pad.buttons[idx]?.pressed);
+          const was = Boolean(this.prevGamepadButtons[idx]);
+          this.prevGamepadButtons[idx] = down;
+          return down && !was;
+        };
+        if (pressed(0)) {
+          if (!this.hasActiveCard()) this.interactNearby();
+        }
+        if (pressed(1)) {
+          if (this.hasActiveCard()) this.closeOverlay();
+          else if (this.sittingAtFire) this.standFromCampfire();
+        }
+        if (pressed(2)) {
+          this.emitAetherPulse();
+        }
+        if (pressed(3)) {
+          const next =
+            this.cameraMode === 'first-person'
+              ? 'cinematic'
+              : this.cameraMode === 'cinematic'
+                ? 'overview'
+                : 'first-person';
+          this.setCameraMode(next);
+        }
+      }
+    } catch {
+      // Gamepad API blocked in sandbox
+    }
+
+    let inputForward = -this.joystick.y + gpForward;
+    let inputRight = this.joystick.x + gpRight;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
@@ -1425,9 +1581,10 @@ export class SanctuaryEngine {
     _move.set(0, 0, 0).addScaledVector(_fwd, inputForward).addScaledVector(_right, inputRight);
     if (_move.lengthSq() > 1) _move.normalize();
 
-    const isSprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && _move.lengthSq() > 0.05;
-    const moveSpeed = isSprinting ? 9.4 : 5.8;
-    const dampRate = _move.lengthSq() > 0.02 ? 15.0 : 11.5;
+    const isSprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || gpSprint) && _move.lengthSq() > 0.05;
+    const moveSpeed = isSprinting ? 10.2 : 6.1;
+    const dampRate = _move.lengthSq() > 0.02 ? 18.0 : 14.0;
 
     this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _move.x * moveSpeed, dampRate, dt);
     this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _move.z * moveSpeed, dampRate, dt);
@@ -1788,19 +1945,61 @@ export class SanctuaryEngine {
     });
     this.world.archPortalLight.intensity = 7.8 + Math.sin(t * 1.4) * 1.6 + this.finaleIntensity * 6;
 
-    // Interactive Tech Stations (GLSL standing-wave shader + spinning brass gimbals)
+    // Interactive Tech Stations (GLSL standing-wave shader + spinning brass gimbals + mastery light pillar)
+    let closestHumGain = 0;
+    let closestHumHz = 432;
     for (const ts of this.world.techStations) {
       if (ts.def.realm !== this.realm) continue;
       ts.pulseReact = THREE.MathUtils.damp(ts.pulseReact, 0, 2.4, dt);
       ts.holoUniforms.uTime.value = t;
-      const freqRatio = ts.activeHz / 432;
+      ts.holoUniforms.uPower.value = THREE.MathUtils.damp(
+        ts.holoUniforms.uPower.value,
+        ts.powerLevel + ts.pulseReact * 0.45,
+        4.0,
+        dt
+      );
+      ts.holoUniforms.uMastered.value = THREE.MathUtils.damp(
+        ts.holoUniforms.uMastered.value,
+        ts.mastered ? 1.0 : 0.0,
+        2.5,
+        dt
+      );
+      const freqRatio = (ts.activeHz / 432) * (ts.mastered ? 1.25 : 1.0);
       ts.gimbalOuter.rotation.y = t * 0.65 * freqRatio;
       ts.gimbalOuter.rotation.x = Math.sin(t * 0.5) * 0.55;
       ts.gimbalInner.rotation.z = -t * 0.9 * freqRatio;
       ts.gimbalInner.rotation.y = Math.cos(t * 0.6) * 0.45;
+      ts.coreOrb.rotation.y = t * 1.15 * freqRatio;
+      ts.coreOrb.position.y = 1.72 + Math.sin(t * 2.1) * (ts.mastered ? 0.1 : 0.05);
+
+      const beamAlpha = ts.mastered ? 0.24 + Math.sin(t * 2.4) * 0.04 : ts.pulseReact * 0.22;
+      if (beamAlpha > 0.01) {
+        ts.energyBeam.visible = true;
+        const bMat = ts.energyBeam.material as THREE.MeshBasicMaterial;
+        bMat.opacity = beamAlpha;
+        bMat.color.set(ts.mastered ? '#ffe4a0' : ts.def.accentHex);
+      } else {
+        ts.energyBeam.visible = false;
+      }
+
       const isNear = this.nearbyTech === ts;
-      (ts.halo.material as THREE.SpriteMaterial).opacity = 0.48 + (isNear ? 0.34 : 0) + ts.pulseReact * 0.32;
+      const haloScale = 2.4 + (ts.mastered ? 1.2 : 0) + ts.pulseReact * 0.8 + (isNear ? 0.4 : 0);
+      ts.halo.scale.set(haloScale, haloScale, 1);
+      (ts.halo.material as THREE.SpriteMaterial).opacity =
+        0.48 + (ts.mastered ? 0.3 : 0) + (isNear ? 0.22 : 0) + ts.pulseReact * 0.24;
+
+      // Subtle continuous spatial hum when near or actively tuning this tech station
+      const dist = Math.hypot(this.playerPos.x - ts.def.position[0], this.playerPos.z - ts.def.position[2]);
+      if (dist < 11.5 || this.activeTech?.id === ts.def.id) {
+        const prox = this.activeTech?.id === ts.def.id ? 1.0 : Math.max(0, 1 - dist / 11.5);
+        const level = prox * (ts.mastered ? 0.062 : 0.036);
+        if (level > closestHumGain) {
+          closestHumGain = level;
+          closestHumHz = ts.activeHz;
+        }
+      }
     }
+    this.audio.setTechHum(closestHumHz, closestHumGain);
 
     // Wall Murals, Carvings & Hidden Treasures
     for (const av of this.world.artifacts) {
@@ -2099,7 +2298,10 @@ export class SanctuaryEngine {
       discoveredIds: Array.from(this.discoveredIds),
       metIds: Array.from(this.metIds),
       artifactIds: Array.from(this.artifactIds),
+      discoveredTechIds: Array.from(this.discoveredTechIds),
+      masteredTechIds: Array.from(this.masteredTechIds),
       techFrequencies: { ...this.techFrequencies },
+      techPowerLevels: { ...this.techPowerLevels },
       nearbyNode: this.nearbyNode ? this.nearbyNode.def : null,
       nearbyCharacter: this.nearbyChar ? this.nearbyChar.def : null,
       nearbyLectern: this.nearbyLectern ? this.nearbyLectern.def : null,
@@ -2123,6 +2325,7 @@ export class SanctuaryEngine {
       nearCampfire: this.nearCampfire,
       sittingAtFire: this.sittingAtFire,
       pointerLocked: this.pointerLocked,
+      gamepadConnected: this.gamepadConnected,
       veilFlash: this.veilFlash,
       finaleActive: this.finaleActive,
       cameraMode: this.cameraMode,
@@ -2139,6 +2342,8 @@ export class SanctuaryEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
+    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('pointerlockerror', this.onPointerLockError);
     window.removeEventListener('pointermove', this.onPointerMove);
