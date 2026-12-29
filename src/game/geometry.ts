@@ -1025,9 +1025,11 @@ export function buildDualWorld(
     pCore.position.set(0, 4.35, 0.02);
     gGroup.add(pCore);
 
-    const gLight = new THREE.PointLight(eg.glowHex, 14, 28, 1.5);
-    gLight.position.set(0, 4.5, 1.4);
-    gGroup.add(gLight);
+    if (!isSoftwareGl) {
+      const gLight = new THREE.PointLight(eg.glowHex, 12, 24, 1.6);
+      gLight.position.set(0, 4.5, 1.4);
+      gGroup.add(gLight);
+    }
 
     const gCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), gTrimMat);
     gCrest.position.set(0, 11.4, 0);

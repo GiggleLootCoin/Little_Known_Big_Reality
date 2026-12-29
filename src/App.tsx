@@ -730,41 +730,61 @@ export default function App() {
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let lineBuffer = '';
       let accumulated = '';
       let citations: ChatCitation[] = [];
+      let streamError: string | null = null;
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.type === 'delta' && data.text) {
-                accumulated += data.text;
-                setChatByChar((prev) => {
-                  const curr = prev[targetId] || [];
-                  if (curr.length === 0) return prev;
-                  const updated = [...curr];
-                  updated[updated.length - 1] = {
-                    ...updated[updated.length - 1],
-                    text: accumulated,
-                  };
-                  return { ...prev, [targetId]: updated };
-                });
-              } else if (data.type === 'done') {
-                if (data.citations) citations = data.citations;
-                if (data.reply) accumulated = data.reply;
-              } else if (data.type === 'error') {
-                throw new Error(data.error || 'Conversation error');
-              }
-            } catch {
-              // Ignore partial JSON chunks
-            }
+        lineBuffer += decoder.decode(value, { stream: true });
+        const lines = lineBuffer.split('\n');
+        lineBuffer = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data: ')) continue;
+          let data: { type?: string; text?: string; reply?: string; citations?: ChatCitation[]; error?: string };
+          try {
+            data = JSON.parse(line.slice(6));
+          } catch {
+            continue;
+          }
+          if (data.type === 'delta' && data.text) {
+            accumulated += data.text;
+            setChatByChar((prev) => {
+              const curr = prev[targetId] || [];
+              if (curr.length === 0) return prev;
+              const updated = [...curr];
+              updated[updated.length - 1] = {
+                ...updated[updated.length - 1],
+                text: accumulated,
+              };
+              return { ...prev, [targetId]: updated };
+            });
+          } else if (data.type === 'done') {
+            if (data.citations) citations = data.citations;
+            if (data.reply) accumulated = data.reply;
+          } else if (data.type === 'error') {
+            streamError = data.error || 'Conversation stream interrupted.';
+            break;
           }
         }
+        if (streamError) break;
+      }
+
+      if (streamError || !accumulated.trim()) {
+        // Remove empty placeholder message so no blank bubble stays stuck in transcript
+        if (!accumulated.trim()) {
+          setChatByChar((prev) => {
+            const curr = prev[targetId] || [];
+            if (curr.length > 0 && curr[curr.length - 1].role === 'model' && !curr[curr.length - 1].text.trim()) {
+              return { ...prev, [targetId]: curr.slice(0, -1) };
+            }
+            return prev;
+          });
+        }
+        throw new Error(streamError || 'No reply received. Please try again.');
       }
 
       // Finalize message with citations

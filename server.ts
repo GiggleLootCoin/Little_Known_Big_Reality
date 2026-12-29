@@ -12,8 +12,31 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
-// Use high-speed Gemini Helium model via Interactions API with live Google Search grounding
-const AI_MODEL = 'gemini-helium';
+// Use ultra-low-latency Gemini 3.5 Flash Lite for instant real-time dialogue (<600ms first token)
+const AI_MODEL = 'gemini-3.5-flash-lite';
+
+// Circuit breaker: when googleSearch grounding hits 429 quota limits, skip it for 5 minutes
+// so character chat responds instantly instead of stalling.
+let searchCooldownUntil = 0;
+const SEARCH_COOLDOWN_MS = 5 * 60_000;
+const SEARCH_TIMEOUT_MS = 3500;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timeout after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 const getAiClient = () => {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -44,7 +67,7 @@ async function startServer() {
       window = { count: 0, resetAt: now + 60_000 };
       requestWindows.set(clientIp, window);
     }
-    if (window.count >= 20) {
+    if (window.count >= 45) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil((window.resetAt - now) / 1000))));
       res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
       return;
@@ -111,17 +134,16 @@ async function startServer() {
 
       const promptInput = `A traveler approaches you in ${realm || 'the sanctuary'} (so far they have awakened ${records} resonant records, uncovered ${treasures} artifacts/murals, and spoken with ${met} figures). Greet them naturally in character right now.`;
 
-      const interaction = await ai.interactions.create({
+      const response = await ai.models.generateContent({
         model: AI_MODEL,
-        input: promptInput,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'minimal',
+        contents: promptInput,
+        config: {
+          systemInstruction,
+          temperature: 0.9,
         },
-        store: false,
       });
 
-      const greeting = (interaction.output_text || '').trim();
+      const greeting = (response.text || '').trim();
       if (!greeting) {
         res.status(502).json({ error: 'Empty greeting received from the AI service.' });
         return;
@@ -206,36 +228,71 @@ async function startServer() {
         ? `${ctxNote}Conversation so far:\n${transcript}\n\nTraveler: ${message.slice(0, 700)}\n${name}:`
         : `${ctxNote}Traveler: ${message.slice(0, 700)}\n${name}:`;
 
-      const stream = await ai.interactions.create({
-        model: AI_MODEL,
-        input: promptInput,
-        system_instruction: systemInstruction,
-        tools: [{ type: 'google_search' }],
-        generation_config: {
-          thinking_level: 'minimal',
-        },
-        stream: true,
-        store: false,
-      });
+      const runStream = (withSearch: boolean) =>
+        ai.models.generateContentStream({
+          model: AI_MODEL,
+          contents: promptInput,
+          config: {
+            systemInstruction,
+            temperature: 0.85,
+            ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        });
 
+      const trySearch = Date.now() >= searchCooldownUntil;
       let fullText = '';
       const citations: Array<{ url: string; title?: string }> = [];
+      const seenUrls = new Set<string>();
 
-      for await (const event of stream) {
-        if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
-          fullText += event.delta.text;
-          sendEvent({ type: 'delta', text: event.delta.text });
-        } else if (event.event_type === 'step.stop' && (event as any).step?.type === 'model_output') {
-          for (const block of (event as any).step.content ?? []) {
-            if (block.type === 'text') {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === 'url_citation' && ann.url) {
-                  citations.push({ url: ann.url, title: ann.title || ann.url });
-                }
-              }
-            }
+      const pushGroundingCitations = (chunk: any) => {
+        const groundingChunks = chunk?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+        if (!Array.isArray(groundingChunks)) return;
+        for (const gc of groundingChunks) {
+          const url = gc?.web?.uri;
+          if (url && !seenUrls.has(url)) {
+            seenUrls.add(url);
+            citations.push({ url, title: gc?.web?.title || url });
           }
         }
+      };
+
+      const drainStream = async (s: Awaited<ReturnType<typeof runStream>>, firstChunkTimeoutMs?: number) => {
+        const iter = s[Symbol.asyncIterator]();
+        let isFirst = true;
+        while (true) {
+          const next =
+            isFirst && firstChunkTimeoutMs
+              ? await withTimeout(iter.next(), firstChunkTimeoutMs, 'googleSearch first chunk')
+              : await iter.next();
+          isFirst = false;
+          if (next.done) break;
+          const chunk = next.value;
+          pushGroundingCitations(chunk);
+          if (chunk.text) {
+            fullText += chunk.text;
+            sendEvent({ type: 'delta', text: chunk.text });
+          }
+        }
+      };
+
+      if (trySearch) {
+        try {
+          const s = await withTimeout(Promise.resolve(runStream(true)), SEARCH_TIMEOUT_MS, 'googleSearch stream');
+          await drainStream(s, SEARCH_TIMEOUT_MS);
+        } catch (toolErr) {
+          const toolMsg = toolErr instanceof Error ? toolErr.message : '';
+          if (!fullText && /429|quota|rate|search|tool|timeout/i.test(toolMsg)) {
+            searchCooldownUntil = Date.now() + SEARCH_COOLDOWN_MS;
+            console.warn('[/api/converse/stream] Cooling down googleSearch grounding:', toolMsg.slice(0, 140));
+            const fallbackStream = await runStream(false);
+            await drainStream(fallbackStream);
+          } else {
+            throw toolErr;
+          }
+        }
+      } else {
+        const fallbackStream = await runStream(false);
+        await drainStream(fallbackStream);
       }
 
       sendEvent({
@@ -286,34 +343,55 @@ async function startServer() {
         ? `${ctxNote}Conversation so far:\n${transcript}\n\nTraveler: ${message.slice(0, 700)}\n${name}:`
         : `${ctxNote}Traveler: ${message.slice(0, 700)}\n${name}:`;
 
-      const interaction = await ai.interactions.create({
-        model: AI_MODEL,
-        input: promptInput,
-        system_instruction: systemInstruction,
-        tools: [{ type: 'google_search' }],
-        generation_config: {
-          thinking_level: 'minimal',
-        },
-        store: false,
-      });
+      const runConverse = (withSearch: boolean) =>
+        ai.models.generateContent({
+          model: AI_MODEL,
+          contents: promptInput,
+          config: {
+            systemInstruction,
+            temperature: 0.85,
+            ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        });
 
-      const reply = (interaction.output_text || '').trim();
+      const trySearch = Date.now() >= searchCooldownUntil;
+      let response;
+      if (trySearch) {
+        try {
+          response = await withTimeout(
+            Promise.resolve(runConverse(true)),
+            SEARCH_TIMEOUT_MS,
+            'googleSearch converse'
+          );
+        } catch (toolErr) {
+          const toolMsg = toolErr instanceof Error ? toolErr.message : '';
+          if (/429|quota|rate|search|tool|timeout/i.test(toolMsg)) {
+            searchCooldownUntil = Date.now() + SEARCH_COOLDOWN_MS;
+            console.warn('[/api/converse] Cooling down googleSearch grounding:', toolMsg.slice(0, 140));
+            response = await runConverse(false);
+          } else {
+            throw toolErr;
+          }
+        }
+      } else {
+        response = await runConverse(false);
+      }
+
+      const reply = (response.text || '').trim();
       if (!reply) {
         res.status(502).json({ error: 'Empty response received from the AI service.' });
         return;
       }
 
       const citations: Array<{ url: string; title?: string }> = [];
-      for (const step of interaction.steps ?? []) {
-        if (step.type === 'model_output') {
-          for (const block of step.content ?? []) {
-            if (block.type === 'text') {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === 'url_citation' && ann.url) {
-                  citations.push({ url: ann.url, title: ann.title || ann.url });
-                }
-              }
-            }
+      const seenUrls = new Set<string>();
+      const groundingChunks = (response as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      if (Array.isArray(groundingChunks)) {
+        for (const gc of groundingChunks) {
+          const url = gc?.web?.uri;
+          if (url && !seenUrls.has(url)) {
+            seenUrls.add(url);
+            citations.push({ url, title: gc?.web?.title || url });
           }
         }
       }
@@ -322,7 +400,11 @@ async function startServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to reach AI conversation service.';
       console.error('[/api/converse] Error:', msg);
-      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg) ? 403 : 500;
+      const status = /GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(msg)
+        ? 403
+        : /429|quota|rate/i.test(msg)
+          ? 429
+          : 500;
       res.status(status).json({ error: msg });
     }
   });
@@ -345,32 +427,28 @@ async function startServer() {
         `Tone: crystal-clear, awe-inspiring, richly detailed, grounded, and uplifting.`,
       ].join('\n');
 
-      const interaction = await ai.interactions.create({
+      const response = await ai.models.generateContent({
         model: AI_MODEL,
-        input: `Reveal an original unsealed manuscript (seed ${Math.floor(Math.random() * 99999)}) exploring: ${topicHint || 'forgotten harmonic architecture and ancient wisdom'}.`,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
+        contents: `Reveal an original unsealed manuscript (seed ${Math.floor(Math.random() * 99999)}) exploring: ${topicHint || 'forgotten harmonic architecture and ancient wisdom'}.`,
+        config: {
+          systemInstruction,
+          temperature: 0.9,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
             properties: {
-              title: { type: 'string', description: 'Poetic 3 to 7 word scroll title.' },
-              category: { type: 'string', description: 'Short category such as Acoustics, Architecture, Longevity, History, Geometry, Breath, or Aether.' },
-              frequencyHz: { type: 'integer', description: 'Resonant tuning frequency like 432, 486, 528, 639, 741, or 852.' },
-              content: { type: 'string', description: '4 to 5 vivid, richly specific sentences describing the hidden knowledge and how people applied it.' },
-              reflection: { type: 'string', description: 'One serene closing sentence of insight.' },
+              title: { type: 'STRING', description: 'Poetic 3 to 7 word scroll title.' },
+              category: { type: 'STRING', description: 'Short category such as Acoustics, Architecture, Longevity, History, Geometry, Breath, or Aether.' },
+              frequencyHz: { type: 'INTEGER', description: 'Resonant tuning frequency like 432, 486, 528, 639, 741, or 852.' },
+              content: { type: 'STRING', description: '4 to 5 vivid, richly specific sentences describing the hidden knowledge and how people applied it.' },
+              reflection: { type: 'STRING', description: 'One serene closing sentence of insight.' },
             },
             required: ['title', 'category', 'frequencyHz', 'content', 'reflection'],
           },
         },
-        store: false,
-      });
+      } as any);
 
-      const raw = (interaction.output_text || '{}').trim();
+      const raw = (response.text || '{}').trim();
       const parsed = JSON.parse(raw) as {
         title?: string;
         category?: string;
@@ -421,32 +499,29 @@ async function startServer() {
         `Choose the closest matching Gemini TTS voice strictly from: Kore (warm calm female), Zephyr (bright spirited female), Charon (deep wise calm male), Fenrir (bold seasoned earthy male), Puck (sharp lively curious male/youthful).`,
       ].join('\n');
 
-      const interaction = await ai.interactions.create({
+      const response = await ai.models.generateContent({
         model: AI_MODEL,
-        input: `Target year: "${cleanYear}". Requested figure: "${cleanPerson || 'Surprise me with an extraordinary person from this year'}". Seed: ${Math.floor(Math.random() * 99999)}.`,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
+        contents: `Target year: "${cleanYear}". Requested figure: "${cleanPerson || 'Surprise me with an extraordinary person from this year'}". Seed: ${Math.floor(Math.random() * 99999)}.`,
+        config: {
+          systemInstruction,
+          temperature: 0.9,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
             properties: {
-              name: { type: 'string', description: 'Full name of the person met in that year.' },
-              role: { type: 'string', description: 'Short 3-6 word title including year, e.g. Inventor · Year 1899' },
-              eraTitle: { type: 'string', description: 'Evocative 2-5 word era name, e.g. Golden Age of Wireless Resonance' },
-              eraAtmosphere: { type: 'string', description: 'One concise vivid sentence describing how the sky and era feel right now.' },
-              accentHex: { type: 'string', description: 'Hex color starting with # suited to this era light, e.g. #7be8f8 or #f5c768.' },
-              robeColorHex: { type: 'string', description: 'Hex color starting with # for the person garments, e.g. #264462.' },
-              voice: { type: 'string', description: 'Must be exactly one of: Kore, Zephyr, Charon, Fenrir, Puck.' },
-              voiceStyle: { type: 'string', description: 'Brief 5-8 word vocal delivery direction for TTS.' },
-              personaPrompt: { type: 'string', description: '2-3 sentence system prompt defining their authentic personality, memory of this year, and knowledge.' },
-              greeting: { type: 'string', description: '2-3 natural spoken sentences in first person greeting the time-traveler right as they step through the gate.' },
+              name: { type: 'STRING', description: 'Full name of the person met in that year.' },
+              role: { type: 'STRING', description: 'Short 3-6 word title including year, e.g. Inventor · Year 1899' },
+              eraTitle: { type: 'STRING', description: 'Evocative 2-5 word era name, e.g. Golden Age of Wireless Resonance' },
+              eraAtmosphere: { type: 'STRING', description: 'One concise vivid sentence describing how the sky and era feel right now.' },
+              accentHex: { type: 'STRING', description: 'Hex color starting with # suited to this era light, e.g. #7be8f8 or #f5c768.' },
+              robeColorHex: { type: 'STRING', description: 'Hex color starting with # for the person garments, e.g. #264462.' },
+              voice: { type: 'STRING', description: 'Must be exactly one of: Kore, Zephyr, Charon, Fenrir, Puck.' },
+              voiceStyle: { type: 'STRING', description: 'Brief 5-8 word vocal delivery direction for TTS.' },
+              personaPrompt: { type: 'STRING', description: '2-3 sentence system prompt defining their authentic personality, memory of this year, and knowledge.' },
+              greeting: { type: 'STRING', description: '2-3 natural spoken sentences in first person greeting the time-traveler right as they step through the gate.' },
               suggestions: {
-                type: 'array',
-                items: { type: 'string' },
+                type: 'ARRAY',
+                items: { type: 'STRING' },
                 description: '2 intriguing short questions the player can ask this person.',
               },
             },
@@ -465,10 +540,9 @@ async function startServer() {
             ],
           },
         },
-        store: false,
-      });
+      } as any);
 
-      const raw = (interaction.output_text || '{}').trim();
+      const raw = (response.text || '{}').trim();
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const rawVoice = String(parsed.voice || 'Charon');
       const voice = VALID_TTS_VOICES.has(rawVoice) ? rawVoice : 'Charon';
@@ -555,7 +629,23 @@ async function startServer() {
     }
   });
 
+  // Guard unknown API endpoints so they return JSON 404 instead of SPA index.html
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   if (!isProd) {
+    // Cache raw static image/icon responses in dev so repeated refreshes don't burst the preview proxy.
+    app.use((req, res, next) => {
+      if (
+        req.method === 'GET' &&
+        /\.(jpg|jpeg|png|ico|webp|woff2)$/i.test(req.path) &&
+        !/[?&]import\b/.test(req.originalUrl)
+      ) {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -564,8 +654,26 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    const staticOpts = {
+      maxAge: '1h',
+      setHeaders: (res: express.Response, filePath: string) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    };
+    // Mount static build under BOTH the configured Vite subpath and root
+    // so Cloud Run / root hosting and GitHub-style subpath URLs both resolve JS/CSS/icons.
+    app.use('/Little_Known_Big_Reality', express.static(distPath, staticOpts));
+    app.use(express.static(distPath, staticOpts));
+    app.get('*', (req, res) => {
+      if (/\.(js|mjs|css|png|jpg|jpeg|svg|ico|webp|woff2|webmanifest|json)$/i.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

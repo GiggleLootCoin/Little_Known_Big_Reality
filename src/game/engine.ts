@@ -617,7 +617,8 @@ export class SanctuaryEngine {
 
       this.callbacks.onLoadProgress?.(100, 'Sanctuary ready');
       return true;
-    } catch {
+    } catch (err) {
+      console.error('[SanctuaryEngine] Failed to initialize 3D scene:', err);
       return false;
     }
   }
