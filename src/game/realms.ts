@@ -944,58 +944,178 @@ function buildZigguratPavilion(
   reliefNormal: THREE.CanvasTexture
 ): THREE.Group {
   const g = new THREE.Group();
-  const carvedMat = new THREE.MeshStandardMaterial({
-    color: 0xe6cfa4,
+  const sunBakedBrick = new THREE.MeshStandardMaterial({
+    color: 0xb87545,
+    roughness: 0.94,
     normalMap: reliefNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.65,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+  });
+  const paleWeatheredBrick = new THREE.MeshStandardMaterial({
+    color: 0xd4b58a,
+    roughness: 0.91,
+    normalMap: reliefNormal,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+  });
+  const darkBitumen = new THREE.MeshStandardMaterial({ color: 0x29221b, roughness: 0.98 });
+  const shrineMat = new THREE.MeshStandardMaterial({
+    color: 0xd6b77e,
+    roughness: 0.78,
+    metalness: 0.04,
+    normalMap: reliefNormal,
+    normalScale: new THREE.Vector2(0.22, 0.22),
   });
 
-  // 4 Stepped Octagonal-Square Terraces (chamfered corners via beveled Shape extrude)
+  // Monumental rectangular stepped mass: broad lower terrace, progressively
+  // smaller upper stages, with real masonry proportions rather than a pointed pyramid.
   const tiers = [
-    { half: 10.5, h: 1.8, y: 0 },
-    { half: 8.2, h: 1.8, y: 1.8 },
-    { half: 6.0, h: 1.8, y: 3.6 },
-    { half: 3.8, h: 1.9, y: 5.4 },
+    { w: 25.2, d: 21.0, h: 2.15, y: 0.0, mat: sunBakedBrick },
+    { w: 20.0, d: 16.4, h: 2.05, y: 2.15, mat: paleWeatheredBrick },
+    { w: 14.8, d: 12.0, h: 2.0, y: 4.2, mat: sunBakedBrick },
+    { w: 9.4, d: 7.6, h: 1.9, y: 6.2, mat: paleWeatheredBrick },
   ];
-  tiers.forEach((t, i) => {
-    const c = t.half * 0.86;
-    const s = new THREE.Shape();
-    s.moveTo(-c, -t.half);
-    s.lineTo(c, -t.half);
-    s.lineTo(t.half, -c);
-    s.lineTo(t.half, c);
-    s.lineTo(c, t.half);
-    s.lineTo(-c, t.half);
-    s.lineTo(-t.half, c);
-    s.lineTo(-t.half, -c);
-    s.closePath();
+  tiers.forEach((t, index) => {
+    const mass = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), t.mat);
+    mass.position.set(0, t.y + t.h / 2, 0);
+    mass.castShadow = true;
+    mass.receiveShadow = true;
+    g.add(mass);
 
-    const geo = new THREE.ExtrudeGeometry(s, {
-      depth: t.h,
-      bevelEnabled: true,
-      bevelSize: 0.14,
-      bevelThickness: 0.14,
-      bevelSegments: 2,
-    });
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, i % 2 === 0 ? sandstoneMat : carvedMat);
-    mesh.position.y = t.y;
+    // Recessed dark courses and projecting fired-brick string courses give the
+    // immense walls visible scale and believable construction depth.
+    const courseY = t.y + t.h * 0.28;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.12, 0.075, t.d + 0.12), darkBitumen);
+    band.position.y = courseY;
+    g.add(band);
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.22, 0.13, t.d + 0.22), index % 2 ? paleWeatheredBrick : sunBakedBrick);
+    coping.position.y = t.y + t.h - 0.04;
+    coping.castShadow = true;
+    g.add(coping);
+
+    // Individual brick relief on the long front elevation; intentionally
+    // instanced to keep the mobile rendering cost low.
+    const brickGeo = new THREE.BoxGeometry(1.16, 0.34, 0.075);
+    const count = Math.floor(t.w / 1.24) * 3;
+    const bricks = new THREE.InstancedMesh(brickGeo, index % 2 ? sunBakedBrick : paleWeatheredBrick, count);
+    const dummy = new THREE.Object3D();
+    let n = 0;
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < Math.floor(t.w / 1.24); col++) {
+        const x = -t.w / 2 + 0.66 + col * 1.24 + (row % 2) * 0.18;
+        dummy.position.set(x, t.y + 0.46 + row * 0.48, t.d / 2 + 0.055);
+        dummy.rotation.y = 0;
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bricks.setMatrixAt(n++, dummy.matrix);
+      }
+    }
+    bricks.count = n;
+    bricks.instanceMatrix.needsUpdate = true;
+    bricks.castShadow = true;
+    g.add(bricks);
+
+    // Buttress piers at the corners visually support the terrace edges.
+    const pierGeo = new THREE.BoxGeometry(0.62, t.h * 0.82, 0.72);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const pier = new THREE.Mesh(pierGeo, index % 2 ? paleWeatheredBrick : sunBakedBrick);
+        pier.position.set(sx * (t.w / 2 - 0.42), t.y + t.h * 0.48, sz * (t.d / 2 - 0.42));
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        g.add(pier);
+      }
+    }
+  });
+
+  // Wide ceremonial stair flight, with individually modelled treads and
+  // low parapets. The upper shrine remains a temple room, not a fantasy spire.
+  const stairCount = 18;
+  const stairRise = 0.445;
+  const stairDepth = 0.78;
+  const stairStartZ = 10.55;
+  for (let i = 0; i < stairCount; i++) {
+    const tread = new THREE.Mesh(
+      new THREE.BoxGeometry(4.9, stairRise * (i + 1), stairDepth + 0.035),
+      i % 3 === 0 ? paleWeatheredBrick : sunBakedBrick
+    );
+    tread.position.set(0, stairRise * (i + 1) / 2, stairStartZ + i * stairDepth + stairDepth / 2);
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    g.add(tread);
+  }
+  for (const side of [-1, 1]) {
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.18, stairCount * stairDepth + 0.8), sandstoneMat);
+    parapet.position.set(side * 2.72, 0.56, stairStartZ + (stairCount * stairDepth) / 2);
+    parapet.castShadow = true;
+    parapet.receiveShadow = true;
+    g.add(parapet);
+    for (let i = 0; i < 9; i++) {
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.66), brassMat);
+      marker.position.set(side * 2.72, 1.2, stairStartZ + 0.7 + i * 1.48);
+      g.add(marker);
+    }
+  }
+
+  // Upper sacred precinct: thick-walled rectangular shrine, recessed doorway,
+  // timber lintel and a restrained glazed lapis roof detail.
+  const shrine = new THREE.Group();
+  shrine.position.y = 8.1;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.42, 6.1), sandstoneMat);
+  base.position.y = 0.21;
+  base.castShadow = true;
+  shrine.add(base);
+  const wallH = 3.25;
+  const wallT = 0.58;
+  const walls = [
+    { x: 0, z: -2.76, w: 7.8, d: wallT },
+    { x: -3.61, z: 0, w: wallT, d: 5.52 },
+    { x: 3.61, z: 0, w: wallT, d: 5.52 },
+    { x: -1.93, z: 2.76, w: 3.94, d: wallT },
+    { x: 2.65, z: 2.76, w: 1.9, d: wallT },
+  ];
+  walls.forEach((w) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w.w, wallH, w.d), shrineMat);
+    mesh.position.set(w.x, 0.42 + wallH / 2, w.z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    g.add(mesh);
+    shrine.add(mesh);
   });
-
-  // Crowned Lapis-Lazuli Sanctuary Shrine & Golden Obelisk Apex
-  const shrine = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.9, 2.4, 8), lapisMat);
-  shrine.position.y = 8.4;
-  shrine.castShadow = true;
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.5, 0.9), lapisMat);
+  lintel.position.set(0.3, 3.25, 2.76);
+  lintel.castShadow = true;
+  shrine.add(lintel);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(8.35, 0.48, 6.65), lapisMat);
+  roof.position.y = 4.12;
+  roof.castShadow = true;
+  shrine.add(roof);
+  const roofRim = new THREE.Mesh(new THREE.BoxGeometry(8.62, 0.12, 6.92), brassMat);
+  roofRim.position.y = 4.42;
+  shrine.add(roofRim);
+  const threshold = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.14, 0.85), brassMat);
+  threshold.position.set(0.3, 0.49, 3.05);
+  shrine.add(threshold);
   g.add(shrine);
 
-  const apex = new THREE.Mesh(new THREE.ConeGeometry(2.2, 2.2, 4).rotateY(Math.PI / 4), brassMat);
-  apex.position.y = 10.6;
-  g.add(apex);
+  // Drainage channels and perimeter retaining apron protect the mudbrick mass.
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(27.2, 0.28, 23.0), sandstoneMat);
+  apron.position.y = -0.12;
+  apron.receiveShadow = true;
+  g.add(apron);
+  for (const side of [-1, 1]) {
+    const drain = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 21.5), darkBitumen);
+    drain.position.set(side * 13.05, 0.045, 0);
+    g.add(drain);
+  }
 
+  // Subtle metal corner markers provide a readable scale cue without turning
+  // the historically inspired temple into a glowing science-fiction prop.
+  const cornerMarkerGeo = new THREE.CylinderGeometry(0.09, 0.12, 0.42, 10);
+  for (const x of [-12.55, 12.55]) {
+    for (const z of [-10.45, 10.45]) {
+      const marker = new THREE.Mesh(cornerMarkerGeo, brassMat);
+      marker.position.set(x, 0.24, z);
+      g.add(marker);
+    }
+  }
   return g;
 }
 
