@@ -1,5 +1,5 @@
 const MODEL = "gemini-3.8-flash";
-const FALLBACK_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+const FALLBACK_MODEL = "@cf/qwen/qwen3.8-27b";
 const ALLOWED_ORIGINS = new Set([
   "https://gigglelootcoin.github.io",
   "http://localhost:5173",
