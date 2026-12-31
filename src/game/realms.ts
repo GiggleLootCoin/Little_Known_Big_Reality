@@ -2473,6 +2473,161 @@ export function buildExtraRealms(textures: ProceduralTexturePack, _isSoftwareGl:
     planeGroup.add(ski);
   });
   beyondIceGroup.add(planeGroup);
+  // AREA 15 — an explicitly human-operated research compound in the outer lands.
+  // This is a fictional investigation site: hangars, test bays, records rooms and
+  // radar equipment; no extraterrestrial props or non-human inhabitants.
+  const area15 = new THREE.Group();
+  area15.position.set(25.5, 0.02, -23.5);
+  area15.rotation.y = -0.18;
+  const facilityConcrete = new THREE.MeshStandardMaterial({
+    color: 0x858b89, map: textures.travertineMap, normalMap: textures.travertineNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.88,
+  });
+  const facilitySteel = new THREE.MeshStandardMaterial({ color: 0x38434a, metalness: 0.72, roughness: 0.42 });
+  const facilityPaint = new THREE.MeshStandardMaterial({ color: 0xb8c0bd, metalness: 0.48, roughness: 0.48 });
+  const warningPaint = new THREE.MeshStandardMaterial({ color: 0xc56a37, metalness: 0.24, roughness: 0.62 });
+  const darkGlass = new THREE.MeshPhysicalMaterial({ color: 0x1b313b, metalness: 0.28, roughness: 0.12, clearcoat: 1, transparent: true, opacity: 0.86 });
+  const asphalt = new THREE.MeshStandardMaterial({ color: 0x343a3c, roughness: 0.96 });
+  const compoundPad = new THREE.Mesh(new THREE.BoxGeometry(32, 0.28, 27), facilityConcrete);
+  compoundPad.position.set(0, 0.02, 0);
+  compoundPad.receiveShadow = true;
+  area15.add(compoundPad);
+
+  // Access road with painted centre and edge markings.
+  const accessRoad = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 27).rotateX(-Math.PI / 2), asphalt);
+  accessRoad.position.set(-19, 0.19, 2);
+  area15.add(accessRoad);
+  for (let mark = 0; mark < 9; mark++) {
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 1.35), facilityPaint);
+    dash.position.set(-19, 0.205, -10 + mark * 2.8);
+    area15.add(dash);
+  }
+
+  // Three aircraft research hangars with curved metal roofs, segmented doors,
+  // clerestory windows and service bays.
+  for (let h = 0; h < 3; h++) {
+    const x = -9.2 + h * 9.2;
+    const hangar = new THREE.Group();
+    hangar.position.set(x, 0.18, -4.2);
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(7.8, 4.9, 10.8), facilitySteel);
+    shell.position.y = 2.45;
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    hangar.add(shell);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(3.9, 3.9, 10.95, 24, 1, true, 0, Math.PI), facilityPaint);
+    roof.rotation.z = Math.PI / 2;
+    roof.position.y = 4.85;
+    roof.scale.set(1, 1, 1);
+    roof.castShadow = true;
+    hangar.add(roof);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(6.7, 4.15, 0.16), darkGlass);
+    door.position.set(0, 2.15, 5.48);
+    hangar.add(door);
+    for (let slat = 0; slat < 9; slat++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(6.72, 0.055, 0.08), facilityPaint);
+      rib.position.set(0, 0.3 + slat * 0.45, 5.59);
+      hangar.add(rib);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.28, 0.3), warningPaint);
+    lintel.position.set(0, 4.95, 5.55);
+    hangar.add(lintel);
+    const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 7.4), darkGlass);
+    sideWindow.position.set(3.94, 3.55, -0.3);
+    hangar.add(sideWindow);
+    area15.add(hangar);
+  }
+
+  // Operations tower: reinforced base, glazed control room, antenna mast and dishes.
+  const tower = new THREE.Group();
+  tower.position.set(14.0, 0.18, 6.0);
+  const towerBase = new THREE.Mesh(new THREE.BoxGeometry(4.6, 7.6, 4.6), facilityConcrete);
+  towerBase.position.y = 3.8;
+  towerBase.castShadow = true;
+  tower.add(towerBase);
+  const controlRoom = new THREE.Mesh(new THREE.BoxGeometry(5.8, 2.25, 5.8), darkGlass);
+  controlRoom.position.y = 8.65;
+  tower.add(controlRoom);
+  const controlRoof = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.32, 6.2), facilitySteel);
+  controlRoof.position.y = 9.94;
+  tower.add(controlRoof);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.12, 5.8, 12), facilitySteel);
+  mast.position.y = 12.9;
+  tower.add(mast);
+  for (let a = 0; a < 3; a++) {
+    const dish = new THREE.Mesh(new THREE.SphereGeometry(1.05, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), facilityPaint);
+    dish.position.set(-2.7 + a * 2.7, 11.0 + (a % 2) * 0.8, 0);
+    dish.rotation.z = -0.55;
+    tower.add(dish);
+    const support = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.4, 8), facilitySteel);
+    support.position.copy(dish.position);
+    support.position.y -= 0.55;
+    tower.add(support);
+  }
+  area15.add(tower);
+
+  // Perimeter fence with concrete plinths, steel uprights, warning panels and gates.
+  const fenceMat = new THREE.MeshStandardMaterial({ color: 0x667276, metalness: 0.78, roughness: 0.52 });
+  const postGeo = new THREE.BoxGeometry(0.12, 2.25, 0.12);
+  const postCount = 48;
+  const fencePosts = new THREE.InstancedMesh(postGeo, fenceMat, postCount);
+  const fenceDummy = new THREE.Object3D();
+  let postIndex = 0;
+  const fenceLines: Array<{x:number;z:number;dx:number;dz:number;count:number}> = [
+    {x:-16,z:-13,dx:1,dz:0,count:17},
+    {x:-16,z:13,dx:1,dz:0,count:17},
+    {x:-16,z:-13,dx:0,dz:1,count:8},
+    {x:16,z:-13,dx:0,dz:1,count:8},
+  ];
+  fenceLines.forEach((line) => {
+    for (let p = 0; p < line.count; p++) {
+      fenceDummy.position.set(line.x + line.dx * p * 2, 1.22, line.z + line.dz * p * 2);
+      fenceDummy.updateMatrix();
+      fencePosts.setMatrixAt(postIndex++, fenceDummy.matrix);
+    }
+  });
+  fencePosts.count = postIndex;
+  fencePosts.instanceMatrix.needsUpdate = true;
+  area15.add(fencePosts);
+  for (const z of [-13, 13]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(32, 0.075, 0.075), fenceMat);
+    rail.position.set(0, 1.75, z);
+    area15.add(rail);
+    const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(32, 0.075, 0.075), fenceMat);
+    lowerRail.position.set(0, 0.62, z);
+    area15.add(lowerRail);
+  }
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.35, 0.18), facilitySteel);
+  gate.position.set(-16, 1.2, 0);
+  area15.add(gate);
+  const gateSign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.72, 0.18), warningPaint);
+  gateSign.position.set(-16, 2.95, 0);
+  area15.add(gateSign);
+
+  // Floodlights, camera poles and a restrained red perimeter beacon.
+  for (let p = 0; p < 4; p++) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 5.2, 10), facilitySteel);
+    pole.position.set(p % 2 ? 15.4 : -15.4, 2.8, p < 2 ? -11.8 : 11.8);
+    area15.add(pole);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.22, 0.42), new THREE.MeshBasicMaterial({ color: 0xffe2ae }));
+    lamp.position.set(pole.position.x, 5.45, pole.position.z);
+    area15.add(lamp);
+    const camera = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.38), facilitySteel);
+    camera.position.set(pole.position.x * 0.98, 4.8, pole.position.z + 0.3);
+    area15.add(camera);
+  }
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), new THREE.MeshBasicMaterial({ color: 0xe34d3e }));
+  beacon.position.set(14, 11.1, 6);
+  area15.add(beacon);
+
+  const facilitySign = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.82, 0.18), facilitySteel);
+  facilitySign.position.set(0, 0.72, 13.5);
+  area15.add(facilitySign);
+  const signStripe = new THREE.Mesh(new THREE.BoxGeometry(5.45, 0.09, 0.2), warningPaint);
+  signStripe.position.set(0, 0.38, 13.5);
+  area15.add(signStripe);
+
+  beyondIceGroup.add(area15);
+
 
   // Vault of Uncharted Lands Library Pavilions
   const iceLibW = buildMassiveLibraryPavilion(pearlMarbleMat, brassMat, 0x7be8f8, 7.8, 6.4, textures, propUniforms, true);
