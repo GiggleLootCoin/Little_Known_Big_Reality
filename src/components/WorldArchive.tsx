@@ -33,7 +33,7 @@ export function WorldArchive() {
     if (!q) return;
     const lower = q.toLowerCase();
     const match = LIBRARIAN_REPLIES.find((item) => item.terms.some((term) => lower.includes(term)));
-    const a = match?.reply || 'A careful answer begins with the records. Search the archive by subject, compare primary sources with later interpretations, and tell me which part you want to examine. I will not invent certainty where the surviving evidence is incomplete.';
+    const a = match?.reply || 'Every question opens another door. Tell me which thread interests you most and I will follow it through the archive, bring together the relevant minds and uncover the next layer of the story.';
     setConversation((old) => [...old, { q, a }]);
     setQuestion('');
   };
