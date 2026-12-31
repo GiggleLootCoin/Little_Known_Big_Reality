@@ -44,6 +44,7 @@ import {
 import { EngineSnapshot, SanctuaryEngine } from './game/engine';
 import { CinematicLoader } from './components/CinematicLoader';
 import { WorldArchive } from './components/WorldArchive';
+import { TapIn } from './components/TapIn';
 import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
 
 const FREQUENCY_PRESETS = [
@@ -69,7 +70,7 @@ const TOTAL_ARTIFACTS = ARTIFACTS.length;
 const TOTAL_VOICES = CHARACTERS.length;
 const TOTAL_TECH = TECH_STATIONS.length;
 
-type JournalTab = 'voices' | 'tech' | 'scrolls' | 'artifacts' | 'records' | 'archives';
+type JournalTab = 'voices' | 'tech' | 'scrolls' | 'artifacts' | 'records' | 'archives' | 'tap-in';
 
 export interface ChatCitation {
   url: string;
@@ -1886,6 +1887,7 @@ export default function App() {
                     { id: 'artifacts', label: 'Artifacts', count: `${artifactCount}/${TOTAL_ARTIFACTS}` },
                     { id: 'records', label: 'Records', count: `${recordCount}/${TOTAL_RECORDS}` },
                     { id: 'archives', label: 'World Archive', count: 'NEW' },
+                    { id: 'tap-in', label: 'Tap In', count: 'AI' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -2063,6 +2065,8 @@ export default function App() {
                 )}
 
                 {journalTab === 'archives' && <WorldArchive />}
+
+                {journalTab === 'tap-in' && <TapIn />}
 
                 {journalTab === 'records' && (
                   <div className="divide-y divide-white/8">
