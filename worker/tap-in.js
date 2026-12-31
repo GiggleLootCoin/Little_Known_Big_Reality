@@ -1,5 +1,6 @@
 const MODEL = "gemini-3.8-flash";
 const FALLBACK_MODEL = "@cf/qwen/qwen3.8-27b";
+const requestWindows = new Map();
 const ALLOWED_ORIGINS = new Set([
   "https://gigglelootcoin.github.io",
   "http://localhost:5173",
@@ -126,6 +127,12 @@ export default {
     if (request.method !== "POST" || !["/api/converse/stream", "/api/converse"].includes(url.pathname)) {
       return new Response("Not found", { status: 404, headers: cors });
     }
+    const now = Date.now();
+    const client = request.headers.get("CF-Connecting-IP") || "unknown";
+    let window = requestWindows.get(client);
+    if (!window || now >= window.resetAt) { window = { count: 0, resetAt: now + 60000 }; requestWindows.set(client, window); }
+    if (window.count >= 24) return Response.json({ error: "Tap In is taking a short breather. Try again in a minute." }, { status: 429, headers: { ...cors, "Retry-After": String(Math.max(1, Math.ceil((window.resetAt - now) / 1000))) } });
+    window.count += 1;
     let body;
     try { body = await request.json(); } catch { return Response.json({ error: "Invalid request body." }, { status: 400, headers: cors }); }
     if (!body || typeof body.message !== "string" || !body.message.trim()) return Response.json({ error: "A message is required." }, { status: 400, headers: cors });
