@@ -491,29 +491,9 @@ export class SanctuaryEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    this.isSoftwareGl = (() => {
-      try {
-        if (
-          typeof navigator !== 'undefined' &&
-          (navigator.webdriver || /HeadlessChrome|PhantomJS/i.test(navigator.userAgent))
-        ) {
-          return true;
-        }
-        const probeCanvas = document.createElement('canvas');
-        const probe = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-        if (!probe) return true;
-        const ext = probe.getExtension('WEBGL_debug_renderer_info');
-        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-        const gpu = String(probe.getParameter(param));
-        const maxTex = Number(probe.getParameter(probe.MAX_TEXTURE_SIZE)) || 0;
-        return (
-          /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
-          maxTex < 4096
-        );
-      } catch {
-        return true;
-      }
-    })();
+    this.isSoftwareGl =
+      typeof navigator !== 'undefined' &&
+      (Boolean(navigator.webdriver) || /HeadlessChrome|PhantomJS/i.test(navigator.userAgent));
 
     const ok = this.initScene();
     if (!ok) {
@@ -527,22 +507,86 @@ export class SanctuaryEngine {
     this.tick();
   }
 
+  private createSafeRenderer(preferFast: boolean): THREE.WebGLRenderer | null {
+    const attempts: Array<{ antialias: boolean; powerPreference: WebGLPowerPreference }> = preferFast
+      ? [
+          { antialias: true, powerPreference: 'high-performance' },
+          { antialias: false, powerPreference: 'default' },
+        ]
+      : [{ antialias: false, powerPreference: 'default' }];
+
+    for (const opts of attempts) {
+      const canvas = document.createElement('canvas');
+      const ctxAttrs: WebGLContextAttributes = {
+        alpha: false,
+        antialias: opts.antialias,
+        depth: true,
+        stencil: false,
+        powerPreference: opts.powerPreference,
+        preserveDrawingBuffer: false,
+        failIfMajorPerformanceCaveat: false,
+      };
+      const rawCtx =
+        (canvas.getContext('webgl2', ctxAttrs) as WebGL2RenderingContext | null) ||
+        (canvas.getContext('webgl', ctxAttrs) as WebGLRenderingContext | null);
+      if (!rawCtx || rawCtx.isContextLost()) {
+        continue;
+      }
+      try {
+        return new THREE.WebGLRenderer({
+          canvas,
+          context: rawCtx,
+          antialias: opts.antialias,
+          alpha: false,
+          powerPreference: opts.powerPreference,
+          failIfMajorPerformanceCaveat: false,
+        });
+      } catch {
+        // Try next safer WebGL configuration without crashing
+      }
+    }
+    return null;
+  }
+
+  private detectSoftwareContext(renderer: THREE.WebGLRenderer): boolean {
+    try {
+      const gl = renderer.getContext();
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param) || '');
+      const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+      return (
+        /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
+        maxTex < 4096
+      );
+    } catch {
+      return true;
+    }
+  }
+
   private initScene(): boolean {
     try {
       const width = this.container.clientWidth || window.innerWidth;
       const height = this.container.clientHeight || window.innerHeight;
 
       this.callbacks.onLoadProgress?.(12, 'Initializing physically based renderer');
-      this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl,
-        powerPreference: 'high-performance',
-      });
+      const createdRenderer = this.createSafeRenderer(!this.isSoftwareGl);
+      if (!createdRenderer) {
+        console.warn('[SanctuaryEngine] WebGL context unavailable; switching to fallback view.');
+        return false;
+      }
+      this.renderer = createdRenderer;
+      if (!this.isSoftwareGl) {
+        this.isSoftwareGl = this.detectSoftwareContext(this.renderer);
+      }
+
       // Suppress spurious gl.validateProgram false positives (error 1282) in WebGL
       this.renderer.debug.checkShaderErrors = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.08;
-      // Full crisp retina clarity up to DPR 2.0
+      // Full crisp retina clarity up to DPR 2.0 (1.0 on software GL to prevent context loss)
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
       this.renderer.setSize(width, height);
       this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -563,9 +607,14 @@ export class SanctuaryEngine {
 
       this.callbacks.onLoadProgress?.(28, 'Baking studio environment lighting');
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.94;
-      pmrem.dispose();
+      try {
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.94;
+      } catch {
+        this.scene.environment = null;
+      } finally {
+        pmrem.dispose();
+      }
 
       this.callbacks.onLoadProgress?.(46, 'Synthesizing high-resolution stone, flora & sky maps');
       const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -582,8 +631,8 @@ export class SanctuaryEngine {
       this.hemiLight = new THREE.HemisphereLight(0xb8d5f5, 0x5d4935, 0.84);
       this.scene.add(this.hemiLight);
 
-      // Expanded golden-hour shadow frustum covers courtyard + all 4 monumental gates cleanly
-      const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
+      // Expanded golden-hour shadow frustum capped at 2048 to stay fast and prevent GPU context loss
+      const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(2048, this.renderer.capabilities.maxTextureSize || 2048);
       this.sunLight = new THREE.DirectionalLight(0xffe4bd, 3.35);
       this.sunLight.position.set(38, 28, -32);
       this.sunLight.castShadow = !this.isSoftwareGl;
@@ -708,11 +757,6 @@ export class SanctuaryEngine {
           const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
           this.composer.addPass(gradePass);
           this.composer.addPass(new OutputPass());
-          try {
-            this.renderer.compile(this.scene, this.camera);
-          } catch {
-            // Non-fatal pre-warming warning ignore
-          }
         } catch {
           this.composer = null;
         }
@@ -1466,6 +1510,11 @@ export class SanctuaryEngine {
     this.updateAtmosphere(dt);
     this.updateBurstParticles(dt);
 
+    const gl = this.renderer.getContext();
+    if (!gl || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
+      return;
+    }
+
     if (this.composer) {
       try {
         this.composer.render();
@@ -1486,7 +1535,10 @@ export class SanctuaryEngine {
 
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl || typeof gl.fenceSync !== 'function') {
+    if (!gl || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
+      return;
+    }
+    if (typeof gl.fenceSync !== 'function') {
       this.frameId = window.setTimeout(cb, 80);
       return;
     }
