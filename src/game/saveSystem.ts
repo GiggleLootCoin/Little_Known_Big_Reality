@@ -28,6 +28,7 @@ export interface GameSaveData {
   musicVolume: number;
   sfxVolume: number;
   muted: boolean;
+  activeProfileId?: string;
 }
 
 const SAVE_KEY = 'lkbr_save_v1';
@@ -125,6 +126,7 @@ export function loadGameSave(): GameSaveData | null {
       musicVolume: typeof parsed.musicVolume === 'number' ? Math.max(0, Math.min(1, parsed.musicVolume)) : 0.72,
       sfxVolume: typeof parsed.sfxVolume === 'number' ? Math.max(0, Math.min(1, parsed.sfxVolume)) : 0.8,
       muted: Boolean(parsed.muted),
+      activeProfileId: typeof parsed.activeProfileId === 'string' ? parsed.activeProfileId : undefined,
     };
   } catch {
     return null;

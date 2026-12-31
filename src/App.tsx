@@ -26,6 +26,7 @@ import {
   Sliders,
   Sparkles,
   Square,
+  User,
   Volume2,
   VolumeX,
   Wind,
@@ -56,9 +57,20 @@ import {
   saveSettings,
   writeGameSave,
 } from './game/saveSystem';
+import {
+  CharacterProfile,
+  HAIR_COLORS,
+  HAIR_STYLES,
+  loadActiveProfileId,
+  loadCharacterProfiles,
+  OUTFIT_STYLES,
+  saveActiveProfileId,
+  saveCharacterProfiles,
+} from './game/characterTypes';
 import { CinematicLoader } from './components/CinematicLoader';
 import { WorldArchive } from './components/WorldArchive';
 import { TapIn } from './components/TapIn';
+import { CharacterCreatorModal } from './components/CharacterCreatorModal';
 import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
 
 const FREQUENCY_PRESETS = [
@@ -138,12 +150,19 @@ export default function App() {
   const [mockupOpen, setMockupOpen] = useState(false);
   const [prologueOpen, setPrologueOpen] = useState(false);
   const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
   const [finaleDismissed, setFinaleDismissed] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [savedGame, setSavedGame] = useState<GameSaveData | null>(() => loadGameSave());
   const [touchSprint, setTouchSprint] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<CharacterProfile[]>(() => loadCharacterProfiles());
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => {
+    const initial = loadCharacterProfiles();
+    return loadActiveProfileId(initial);
+  });
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0];
 
   // Voice synthesis controls
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -356,12 +375,70 @@ export default function App() {
       lookSensitivity: initialSettings.lookSensitivity,
       invertY: initialSettings.invertY,
     });
+    const initProfiles = loadCharacterProfiles();
+    const initProfileId = loadActiveProfileId(initProfiles);
+    const initProfile = initProfiles.find((p) => p.id === initProfileId) || initProfiles[0];
+    if (initProfile) {
+      engine.setPlayerAppearance(initProfile.appearance, initProfile.id);
+    }
     return () => {
       stopSpeaking();
       engine.dispose();
       engineRef.current = null;
     };
   }, [stopSpeaking]);
+
+  // Keep live 3D player avatar synchronized whenever profile or appearance changes
+  useEffect(() => {
+    if (!activeProfile) return;
+    engineRef.current?.setPlayerAppearance(activeProfile.appearance, activeProfile.id);
+  }, [activeProfile]);
+
+  const handleUpdateProfiles = useCallback((next: CharacterProfile[], nextActiveId: string) => {
+    setProfiles(next);
+    setActiveProfileId(nextActiveId);
+    saveCharacterProfiles(next);
+    saveActiveProfileId(nextActiveId);
+    const chosen = next.find((p) => p.id === nextActiveId);
+    if (chosen) {
+      engineRef.current?.setPlayerAppearance(chosen.appearance, chosen.id);
+    }
+  }, []);
+
+  const handleSelectProfile = useCallback((id: string) => {
+    setActiveProfileId(id);
+    saveActiveProfileId(id);
+    setProfiles((curr) => {
+      const chosen = curr.find((p) => p.id === id);
+      if (chosen) engineRef.current?.setPlayerAppearance(chosen.appearance, chosen.id);
+      return curr;
+    });
+  }, []);
+
+  const cycleQuickAppearance = useCallback(
+    (kind: 'hairStyle' | 'hairColor' | 'outfitStyle', dir: 1 | -1) => {
+      const curr = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+      if (!curr) return;
+      const app = { ...curr.appearance };
+      if (kind === 'hairStyle') {
+        const idx = Math.max(0, HAIR_STYLES.findIndex((h) => h.id === app.hairStyle));
+        const nextStyle = HAIR_STYLES[(idx + dir + HAIR_STYLES.length) % HAIR_STYLES.length];
+        app.hairStyle = nextStyle.id;
+        app.hairLength = nextStyle.defaultLength;
+        app.hairTexture = nextStyle.defaultTexture;
+      } else if (kind === 'hairColor') {
+        const idx = Math.max(0, HAIR_COLORS.findIndex((c) => c.hex.toLowerCase() === app.hairColor.toLowerCase()));
+        app.hairColor = HAIR_COLORS[(idx + dir + HAIR_COLORS.length) % HAIR_COLORS.length].hex;
+      } else {
+        const idx = Math.max(0, OUTFIT_STYLES.findIndex((o) => o.id === app.outfitStyle));
+        app.outfitStyle = OUTFIT_STYLES[(idx + dir + OUTFIT_STYLES.length) % OUTFIT_STYLES.length].id;
+      }
+      const updated: CharacterProfile = { ...curr, appearance: app, updatedAt: Date.now() };
+      const nextList = profiles.map((p) => (p.id === curr.id ? updated : p));
+      handleUpdateProfiles(nextList, updated.id);
+    },
+    [profiles, activeProfileId, handleUpdateProfiles]
+  );
 
   // Persist settings and push live updates to the engine
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
@@ -422,9 +499,16 @@ export default function App() {
   // Keep engine pointer lock synced cleanly when React modal overlays open/close
   useEffect(() => {
     engineRef.current?.setUiOverlayOpen(
-      journalOpen || realmsOpen || timeModalOpen || audioMenuOpen || mockupOpen || prologueOpen || howToPlayOpen
+      journalOpen ||
+        realmsOpen ||
+        timeModalOpen ||
+        audioMenuOpen ||
+        mockupOpen ||
+        prologueOpen ||
+        howToPlayOpen ||
+        creatorOpen
     );
-  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen, howToPlayOpen]);
+  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen, howToPlayOpen, creatorOpen]);
 
   // Stop voice cleanly if muted, voice disabled, or dialogue closed
   useEffect(() => {
@@ -971,6 +1055,7 @@ export default function App() {
         if (audioMenuOpen) setAudioMenuOpen(false);
         if (mockupOpen) setMockupOpen(false);
         if (howToPlayOpen) setHowToPlayOpen(false);
+        if (creatorOpen) setCreatorOpen(false);
         if (prologueOpen) {
           stopSpeaking();
           setPrologueOpen(false);
@@ -979,7 +1064,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, howToPlayOpen, prologueOpen, stopSpeaking]);
+  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, howToPlayOpen, creatorOpen, prologueOpen, stopSpeaking]);
 
   // Virtual Joystick handlers (touch / mobile)
   const updateJoystick = (clientX: number, clientY: number) => {
@@ -1041,7 +1126,8 @@ export default function App() {
       realmsOpen ||
       timeModalOpen ||
       mockupOpen ||
-      howToPlayOpen
+      howToPlayOpen ||
+      creatorOpen
   );
 
   const dockSurface = isDark ? 'surface-dock-cyan' : 'surface-dock';
@@ -1143,160 +1229,345 @@ export default function App() {
         />
       )}
 
-      {/* TITLE / LANDING SCREEN OVERLAY */}
-      {snap.mode === 'title' && loadingDismissed && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-between py-10 sm:py-14 px-6 pointer-events-none">
-          {/* High-contrast atmospheric scrims so crisp display type reads vividly over real-time 3D */}
+      {/* TITLE / LANDING SCREEN OVERLAY (Inspired by Reference Image 1 · Uncropped Original Logo) */}
+      {snap.mode === 'title' && loadingDismissed && !creatorOpen && (
+        <div className="absolute inset-0 z-30 flex flex-col justify-between p-4 sm:p-6 overflow-y-auto pointer-events-none">
+          {/* Subtle top/left/right edge scrims so center 3D hero stays bright & crystal clear */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-72"
-            style={{
-              background: 'linear-gradient(180deg, rgba(5,8,14,0.72) 0%, rgba(5,8,14,0.34) 55%, rgba(5,8,14,0) 100%)',
-            }}
+            className="pointer-events-none fixed inset-y-0 left-0 w-72 sm:w-96"
+            style={{ background: 'linear-gradient(90deg, rgba(6,9,14,0.8) 0%, rgba(6,9,14,0.4) 65%, rgba(6,9,14,0) 100%)' }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-72"
-            style={{
-              background: 'linear-gradient(0deg, rgba(5,8,14,0.82) 0%, rgba(5,8,14,0.42) 55%, rgba(5,8,14,0) 100%)',
-            }}
+            className="pointer-events-none fixed inset-y-0 right-0 w-72 sm:w-96 hidden lg:block"
+            style={{ background: 'linear-gradient(270deg, rgba(6,9,14,0.78) 0%, rgba(6,9,14,0.36) 65%, rgba(6,9,14,0) 100%)' }}
           />
 
-          <div className="relative z-10 flex flex-col items-center text-center mt-2 sm:mt-6 animate-veil-in max-w-4xl">
-            <img
-              src={lkbrKeyartUrl}
-              alt="Little Known Big Reality emblem"
-              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-contain bg-[#090c12]/80 p-1 border border-[#f5d88b]/70 shadow-[0_14px_40px_rgba(0,0,0,0.72),0_0_24px_rgba(255,204,88,0.28)] mb-4"
-            />
-            <div className="flex items-center gap-3 mb-3">
-              <span className="w-8 h-px bg-[#e8cf9b]/70" aria-hidden="true" />
-              <span className="font-mono-tech text-[10px] sm:text-[11px] font-medium tracking-[0.3em] uppercase text-[#f3dfb6] text-shadow-soft">
-                Interactive 3D Odyssey
-              </span>
-              <span className="w-8 h-px bg-[#e8cf9b]/70" aria-hidden="true" />
-            </div>
+          <div className="relative z-10 flex-1 flex flex-col lg:flex-row items-stretch justify-between gap-5 min-h-0">
+            {/* LEFT NAVIGATION RAIL */}
+            <div className="w-full lg:w-[270px] xl:w-[290px] flex flex-col gap-3 pointer-events-auto shrink-0">
+              {/* Brand Header with Exact Untouched Logo */}
+              <div className="flex items-center gap-3 mb-1">
+                <img
+                  src={lkbrKeyartUrl}
+                  alt="Little Known Big Reality emblem"
+                  className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl object-contain bg-[#090c12]/90 p-0.5 border border-[#e8cf9b]/80 shadow-[0_8px_28px_rgba(0,0,0,0.7)] shrink-0"
+                />
+                <div className="min-w-0">
+                  <h1 className="font-display text-2xl sm:text-[26px] font-semibold tracking-[0.04em] leading-none text-[#f7e7c0] text-shadow-cinema">
+                    Little Known
+                    <span className="block text-[#ffffff] mt-0.5">Big Reality</span>
+                  </h1>
+                  <div className="font-mono-tech text-[9px] tracking-[0.18em] uppercase text-[#e8cf9b]/90 mt-1">
+                    Explore · Discover · Learn
+                  </div>
+                </div>
+              </div>
 
-            <h1
-              className="font-display text-[#ffffff] font-semibold tracking-[0.06em] leading-[1.06] text-shadow-cinema"
-              style={{
-                fontSize: 'clamp(2.35rem, 6.2vw, 4.9rem)',
-                textWrap: 'balance',
-              }}
-            >
-              Little Known Big Reality
-            </h1>
-
-            <p className="mt-4 font-body text-sm sm:text-base font-medium text-[#f2ece0] tracking-[0.04em] text-shadow-soft max-w-xl">
-              Explore the hidden. Question the known. Master ancient instruments alongside living minds.
-            </p>
-          </div>
-
-          <div className="relative z-10 flex flex-col items-center gap-4 mb-1 sm:mb-3 pointer-events-auto animate-gentle-in w-full max-w-2xl">
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              {savedGame ? (
-                <>
+              {/* Action Stack */}
+              <div className="flex flex-col gap-1.5">
+                {savedGame ? (
                   <button
                     type="button"
                     onClick={() => engineRef.current?.continueFromSave(savedGame)}
-                    className="px-10 py-3.5 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.22em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white cursor-pointer whitespace-nowrap"
+                    className="w-full flex items-center gap-3 px-4 py-3 rounded-md border border-[#f5dfa9] bg-[#d8b468] text-[#090c12] font-body text-[12px] font-bold tracking-[0.16em] uppercase shadow-[0_8px_24px_rgba(216,180,104,0.38)] hover:bg-[#f2d68a] cursor-pointer text-left"
                   >
-                    Continue Adventure
+                    <Compass className="w-4 h-4 shrink-0" />
+                    <span>Continue Adventure</span>
                   </button>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      clearGameSave();
-                      setSavedGame(null);
-                      engineRef.current?.startNewAdventure();
-                    }}
-                    className="px-7 py-3.5 rounded-md border border-white/25 bg-[#0a0e16]/75 text-[#f5efe4] font-body text-[12px] font-semibold tracking-[0.2em] uppercase shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+                    onClick={() => engineRef.current?.startExperience()}
+                    className="w-full flex items-center gap-3 px-4 py-3 rounded-md border border-[#f5dfa9] bg-[#d8b468] text-[#090c12] font-body text-[12px] font-bold tracking-[0.16em] uppercase shadow-[0_8px_24px_rgba(216,180,104,0.38)] hover:bg-[#f2d68a] cursor-pointer text-left"
                   >
-                    New Adventure
+                    <Compass className="w-4 h-4 shrink-0" />
+                    <span>Start Exploring</span>
                   </button>
-                </>
-              ) : (
+                )}
+
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.startExperience()}
-                  className="px-14 py-4 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.26em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
+                  onClick={() => {
+                    clearGameSave();
+                    setSavedGame(null);
+                    engineRef.current?.startNewAdventure();
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/45 bg-[#0b1018]/86 text-[#f5efe4] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-[#e8cf9b]/16 hover:border-[#f5dfa9] cursor-pointer text-left"
                 >
-                  Start Exploring
+                  <Sparkles className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>New Adventure</span>
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => setCreatorOpen(true)}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/55 bg-[#0b1018]/88 text-[#fae6b8] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-[#e8cf9b]/20 cursor-pointer text-left"
+                >
+                  <User className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>Character Creator</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    else engineRef.current?.startExperience();
+                    setJournalTab('tap-in');
+                    setJournalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#4f9df0]/75 bg-[#0a182d]/90 text-[#d8ecff] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-[#142c4f] cursor-pointer text-left"
+                >
+                  <Zap className="w-4 h-4 text-[#6ec4ff] shrink-0" />
+                  <span>Tap In AI</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    else engineRef.current?.startExperience();
+                    setJournalTab('archives');
+                    setJournalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/40 bg-[#0b1018]/86 text-[#f5efe4] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-white/10 cursor-pointer text-left"
+                >
+                  <Library className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>Akashic Records</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    else engineRef.current?.startExperience();
+                    setRealmsOpen(true);
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/40 bg-[#0b1018]/86 text-[#f5efe4] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-white/10 cursor-pointer text-left"
+                >
+                  <Globe className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>World Atlas</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setHowToPlayOpen(true)}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/35 bg-[#0b1018]/84 text-[#f5efe4] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-white/10 cursor-pointer text-left"
+                >
+                  <BookOpen className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>How to Play</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrologueOpen(true);
+                    void speakResponse(
+                      'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
+                      'Fenrir',
+                      'deep wise cinematic narration',
+                      true
+                    );
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-[#d8b468]/35 bg-[#0b1018]/84 text-[#f5efe4] font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-white/10 cursor-pointer text-left"
+                >
+                  <HelpCircle className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>About the World</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMockupOpen(true)}
+                  className="w-full flex items-center gap-3 px-4 py-2 rounded-md border border-white/18 bg-[#0b1018]/78 text-white/80 font-body text-[11px] font-semibold tracking-[0.14em] uppercase hover:bg-white/10 cursor-pointer text-left"
+                >
+                  <Eye className="w-4 h-4 text-[#e8cf9b] shrink-0" />
+                  <span>Key Artwork</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#f5efe4] text-shadow-soft">
-              <button
-                type="button"
-                onClick={() => setHowToPlayOpen(true)}
-                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
-              >
-                How to Play
-              </button>
-              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
-              <button
-                type="button"
-                onClick={() => {
-                  if (savedGame) engineRef.current?.continueFromSave(savedGame);
-                  else engineRef.current?.startExperience();
-                  setRealmsOpen(true);
-                }}
-                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
-              >
-                World Atlas
-              </button>
-              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
-              <button
-                type="button"
-                onClick={() => {
-                  if (savedGame) engineRef.current?.continueFromSave(savedGame);
-                  else engineRef.current?.startExperience();
-                  setJournalTab('tap-in');
-                  setJournalOpen(true);
-                }}
-                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
-              >
-                Tap In
-              </button>
-              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
-              <button
-                type="button"
-                onClick={() => {
-                  setPrologueOpen(true);
-                  void speakResponse(
-                    'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
-                    'Fenrir',
-                    'deep wise cinematic narration',
-                    true
-                  );
-                }}
-                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
-              >
-                About the World
-              </button>
-              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
-              <button
-                type="button"
-                onClick={() => setMockupOpen(true)}
-                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
-              >
-                Key Artwork
-              </button>
+            {/* RIGHT PANEL: Choose Your Character + Quick Appearance + Settings */}
+            <div className="w-full lg:w-[295px] xl:w-[315px] flex flex-col gap-3 pointer-events-auto shrink-0 self-start">
+              <div className="rounded-xl border border-[#d8b468]/55 bg-[#0a0f18]/88 p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
+                <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-[#d8b468]/25">
+                  <span className="font-mono-tech text-[10px] tracking-[0.18em] uppercase text-[#f3dfb6]">
+                    Choose Your Character
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCreatorOpen(true)}
+                    className="text-[9px] font-mono-tech uppercase tracking-[0.12em] text-[#e8cf9b] hover:underline cursor-pointer"
+                  >
+                    Customize
+                  </button>
+                </div>
+
+                {/* 4x2 Playable Character Grid */}
+                <div className="grid grid-cols-4 gap-1.5 mb-3">
+                  {profiles.slice(0, 8).map((p) => {
+                    const selected = p.id === activeProfile.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        title={`${p.name} · ${p.title}`}
+                        onClick={() => handleSelectProfile(p.id)}
+                        className={`flex flex-col items-center p-1.5 rounded-md border transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[#f5dfa9] bg-[#e8cf9b]/22'
+                            : 'border-white/12 bg-white/5 hover:border-[#d8b468]/55'
+                        }`}
+                      >
+                        <div
+                          className="w-9 h-9 rounded border border-white/25 flex items-center justify-center mb-1"
+                          style={{ backgroundColor: p.portraitTone || p.appearance.primaryColor }}
+                        >
+                          <User className="w-4 h-4 text-[#fff3d2]" />
+                        </div>
+                        <span className="text-[9px] text-white/90 truncate w-full text-center font-medium">
+                          {p.name.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quick Live 3D Appearance Cyclers */}
+                <div className="space-y-1.5 text-[10px]">
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
+                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <span className="truncate text-white/90 font-medium">
+                      Hair: {HAIR_STYLES.find((h) => h.id === activeProfile.appearance.hairStyle)?.label || 'Flowing'}
+                    </span>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
+                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <span className="flex items-center gap-1.5 truncate text-white/90 font-medium">
+                      Colour:
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/40 inline-block"
+                        style={{ backgroundColor: activeProfile.appearance.hairColor }}
+                      />
+                    </span>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
+                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <span className="truncate text-white/90 font-medium">
+                      Outfit: {OUTFIT_STYLES.find((o) => o.id === activeProfile.appearance.outfitStyle)?.label || 'Explorer'}
+                    </span>
+                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Quick Game Settings */}
+              <div className="rounded-xl border border-[#d8b468]/45 bg-[#0a0f18]/86 p-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.6)]">
+                <div className="font-mono-tech text-[10px] tracking-[0.18em] uppercase text-[#f3dfb6] pb-1.5 mb-2.5 border-b border-[#d8b468]/20">
+                  Game Settings
+                </div>
+                <div className="space-y-2.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/80">Graphics</span>
+                    <div className="flex gap-1">
+                      {(['low', 'medium', 'high', 'cinematic'] as GraphicsQuality[]).map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => updateSettings({ graphicsQuality: q })}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-tech uppercase cursor-pointer ${
+                            settings.graphicsQuality === q
+                              ? 'border-[#e8cf9b] bg-[#e8cf9b] text-[#090c12] font-bold'
+                              : 'border-white/15 text-white/70 hover:text-white'
+                          }`}
+                        >
+                          {q === 'cinematic' ? 'Cine' : q === 'medium' ? 'Med' : q}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="block">
+                    <div className="flex justify-between text-white/75 mb-1">
+                      <span>Camera Sensitivity</span>
+                      <span className="font-mono-tech text-[#e8cf9b]">{settings.lookSensitivity.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={40}
+                      max={220}
+                      value={Math.round(settings.lookSensitivity * 100)}
+                      onChange={(e) => updateSettings({ lookSensitivity: Number(e.target.value) / 100 })}
+                      className="studio-range w-full cursor-pointer"
+                    />
+                  </label>
+                  <div className="flex items-center justify-between">
+                    <span className="text-white/80">Voice Chat (Tap In)</span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceEnabled((v) => !v)}
+                      className={`px-2.5 py-0.5 rounded border text-[9px] font-mono-tech uppercase cursor-pointer ${
+                        voiceEnabled ? 'border-[#e8cf9b]/60 bg-[#e8cf9b]/20 text-[#f3dfb6]' : 'border-white/15 text-white/55'
+                      }`}
+                    >
+                      {voiceEnabled ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* BOTTOM BAR: Tagline + Circular Gold Icon Dock */}
+          <div className="relative z-10 mt-3 pt-2 flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
+            <div className="px-4 py-1.5 rounded-full border border-[#d8b468]/45 bg-[#090d14]/84 font-display text-xs sm:text-sm tracking-[0.06em] text-[#f3dfb6]">
+              A Journey Beyond Time, Space and Reality
             </div>
 
-            <div className="pt-3 border-t border-white/18 w-full flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 font-mono-tech text-[10px] tracking-[0.14em] uppercase text-[#e6dfd2]/90 text-shadow-soft">
-              <span>8 Realms</span>
-              <span aria-hidden="true" className="opacity-45">·</span>
-              <span>Living AI Minds</span>
-              <span aria-hidden="true" className="opacity-45">·</span>
-              <span>7 Ancient Instruments</span>
-              <span aria-hidden="true" className="opacity-45">·</span>
-              <span>Generative Score</span>
-              <span aria-hidden="true" className="opacity-45 hidden sm:inline">·</span>
-              <span className="hidden sm:inline">Controller Ready</span>
+            <div className="flex items-center gap-2">
+              {[
+                { label: 'Journal', icon: BookOpen, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setJournalOpen(true); } },
+                { label: 'Guide', icon: HelpCircle, action: () => setHowToPlayOpen(true) },
+                { label: 'Tap In', icon: Zap, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setJournalTab('tap-in'); setJournalOpen(true); } },
+                { label: 'Map', icon: Globe, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setRealmsOpen(true); } },
+                { label: 'Avatar', icon: User, action: () => setCreatorOpen(true) },
+              ].map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={item.action}
+                  className="flex flex-col items-center gap-0.5 cursor-pointer group"
+                >
+                  <span className="w-9 h-9 rounded-full border border-[#e8cf9b]/70 bg-[#0b1018]/90 flex items-center justify-center text-[#f3dfb6] group-hover:bg-[#e8cf9b] group-hover:text-[#090c12] transition-colors">
+                    <item.icon className="w-4 h-4" />
+                  </span>
+                  <span className="text-[9px] font-mono-tech uppercase text-white/80">{item.label}</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>
+      )}
+
+      {/* FULL-SCREEN 3D CHARACTER CREATOR MODAL */}
+      {creatorOpen && (
+        <CharacterCreatorModal
+          profiles={profiles}
+          activeProfileId={activeProfile.id}
+          onSelectProfile={handleSelectProfile}
+          onUpdateProfiles={handleUpdateProfiles}
+          onClose={() => setCreatorOpen(false)}
+          onApplyAndPlay={(saved) => {
+            setCreatorOpen(false);
+            engineRef.current?.setPlayerAppearance(saved.appearance, saved.id);
+            if (snap.mode !== 'playing') {
+              if (savedGame) engineRef.current?.continueFromSave(savedGame);
+              else engineRef.current?.startExperience();
+            }
+            engineRef.current?.setCameraMode('cinematic');
+          }}
+        />
       )}
 
       {/* HOW TO PLAY / ONBOARDING MODAL */}
@@ -1686,6 +1957,25 @@ export default function App() {
                   >
                     <Compass className="w-3.5 h-3.5" />
                     <span>Realms</span>
+                  </button>
+
+                  <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.closeOverlay();
+                      setJournalOpen(false);
+                      setRealmsOpen(false);
+                      setAudioMenuOpen(false);
+                      setTimeModalOpen(false);
+                      setCreatorOpen(true);
+                    }}
+                    className={iconBtnCls}
+                    title="Customize Character Appearance"
+                  >
+                    <User className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span className="hidden lg:inline">Avatar</span>
                   </button>
 
                   <span className="w-px h-4 bg-white/10" aria-hidden="true" />

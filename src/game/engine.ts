@@ -28,6 +28,8 @@ import { buildDualWorld, NodeVisual, WorldRefs } from './geometry';
 import { ArtifactVisual, LibraryLecternVisual, TechStationVisual } from './realms';
 import { generateProceduralTextures, ProceduralTexturePack } from './textures';
 import type { GameSaveData, GraphicsQuality } from './saveSystem';
+import { CharacterAppearance, PRESET_CHARACTER_PROFILES } from './characterTypes';
+import { buildPlayerAvatar, PlayerAvatarRig, updatePlayerAvatar } from './playerAvatar';
 
 export interface EngineCallbacks {
   onStateChange: (snapshot: EngineSnapshot) => void;
@@ -428,6 +430,9 @@ export class SanctuaryEngine {
 
   private playerPos = new THREE.Vector3(0, SURFACE_Y + 1.72, 11.4);
   private playerVel = new THREE.Vector3();
+  private playerAvatar: PlayerAvatarRig | null = null;
+  private activeProfileId = PRESET_CHARACTER_PROFILES[0].id;
+  private prevYaw = 0;
   private verticalVel = 0;
   private jumpOffset = 0;
   private isGrounded = true;
@@ -695,6 +700,11 @@ export class SanctuaryEngine {
       this.scene.add(this.world.shaolinGroup);
       this.scene.add(this.world.antiquityGroup);
       this.syncRealmVisibility();
+
+      // Mount customizable 3D player avatar directly into the live world
+      this.playerAvatar = buildPlayerAvatar(PRESET_CHARACTER_PROFILES[0].appearance);
+      this.playerAvatar.group.position.set(0, SURFACE_Y, 10.6);
+      this.scene.add(this.playerAvatar.group);
 
       this.pulseRing = new THREE.Mesh(
         new THREE.RingGeometry(0.84, 1.0, 72).rotateX(-Math.PI / 2),
@@ -1160,6 +1170,24 @@ export class SanctuaryEngine {
     this.emitState(true);
   }
 
+  public setPlayerAppearance(appearance: CharacterAppearance, profileId?: string): void {
+    if (profileId) this.activeProfileId = profileId;
+    if (!this.scene || this.disposed) return;
+    const prevPos = this.playerAvatar ? this.playerAvatar.group.position.clone() : new THREE.Vector3(0, SURFACE_Y, 10.6);
+    const prevRot = this.playerAvatar ? this.playerAvatar.group.rotation.y : 0;
+    const prevVis = this.playerAvatar ? this.playerAvatar.group.visible : true;
+    if (this.playerAvatar) {
+      this.scene.remove(this.playerAvatar.group);
+      this.playerAvatar.dispose();
+    }
+    const nextAvatar = buildPlayerAvatar(appearance);
+    nextAvatar.group.position.copy(prevPos);
+    nextAvatar.group.rotation.y = prevRot;
+    nextAvatar.group.visible = prevVis;
+    this.scene.add(nextAvatar.group);
+    this.playerAvatar = nextAvatar;
+  }
+
   public getSaveSnapshot(): GameSaveData {
     const vols = this.audio.getVolumes();
     return {
@@ -1180,6 +1208,7 @@ export class SanctuaryEngine {
       musicVolume: vols.music,
       sfxVolume: vols.sfx,
       muted: this.audio.getMuted(),
+      activeProfileId: this.activeProfileId,
     };
   }
 
@@ -1759,13 +1788,25 @@ export class SanctuaryEngine {
   }
 
   private updateTitleCamera(): void {
-    const t = this.elapsed * 0.11;
-    const cx = Math.sin(t) * 7.6;
-    const cz = 14.8 + Math.cos(t * 0.72) * 1.5;
-    const cy = 3.55 + Math.sin(t * 0.55) * 0.32;
+    const t = this.elapsed * 0.14;
+    const cx = Math.sin(t) * 2.2;
+    const cz = 13.8 + Math.cos(t * 0.65) * 0.45;
+    const cy = 1.65 + Math.sin(t * 0.5) * 0.1;
     this.camera.position.set(cx, cy, cz);
-    _lookTarget.set(0.2, 2.35, -9.5);
+    _lookTarget.set(0, 1.32, 9.2);
     this.camera.lookAt(_lookTarget);
+
+    if (this.playerAvatar) {
+      this.playerAvatar.group.visible = true;
+      this.playerAvatar.group.position.set(0, SURFACE_Y, 10.6);
+      this.playerAvatar.group.rotation.y = Math.sin(t * 0.5) * 0.25;
+      updatePlayerAvatar(this.playerAvatar, 0.016, this.elapsed, {
+        speed: 0,
+        isSprinting: false,
+        isGrounded: true,
+        forcePreview: 'idle',
+      });
+    }
   }
 
   private updatePlaying(dt: number): void {
@@ -2118,24 +2159,44 @@ export class SanctuaryEngine {
       }
     }
 
+    // Sync customized 3D player avatar with live physics, locomotion, wind hair & camera mode
+    const turnRate = Math.max(-2, Math.min(2, (this.yaw - this.prevYaw) / Math.max(dt, 0.001)));
+    this.prevYaw = this.yaw;
+    if (this.playerAvatar) {
+      this.playerAvatar.group.visible = this.cameraMode !== 'first-person' && !this.sittingAtFire;
+      this.playerAvatar.group.position.set(
+        this.playerPos.x,
+        groundY + this.jumpOffset,
+        this.playerPos.z
+      );
+      this.playerAvatar.group.rotation.y = this.yaw + Math.PI;
+      updatePlayerAvatar(this.playerAvatar, dt, this.elapsed, {
+        speed: speedMag,
+        isSprinting,
+        isGrounded: this.isGrounded,
+        verticalVel: this.verticalVel,
+        turnRate,
+      });
+    }
+
     if (this.cameraMode === 'first-person' || this.sittingAtFire) {
       this.camera.position.copy(this.playerPos);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.set(this.pitch, this.yaw, 0);
     } else if (this.cameraMode === 'cinematic') {
-      const camDist = 2.8;
-      const camHeight = 1.25;
+      const camDist = 3.2;
+      const camHeight = 0.85;
       const cx = this.playerPos.x + Math.sin(this.yaw) * camDist;
       const cz = this.playerPos.z + Math.cos(this.yaw) * camDist;
       const cy = this.playerPos.y + camHeight;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(this.playerPos.x, this.playerPos.y + 0.85, this.playerPos.z);
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y - 0.15, this.playerPos.z);
     } else {
       const cx = this.playerPos.x;
       const cy = this.playerPos.y + 8.2;
       const cz = this.playerPos.z + 9.0;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y - 0.3, this.playerPos.z);
     }
 
     // Proximity Detection for Characters, Tech, Artifacts, Lecterns, and Records
@@ -2768,6 +2829,8 @@ export class SanctuaryEngine {
       seenCloudMat.forEach((m) => m.dispose());
     }
     this.burstPool.forEach((p) => (p.mesh.material as THREE.SpriteMaterial).dispose());
+    this.playerAvatar?.dispose();
+    this.playerAvatar = null;
     this.world?.dispose();
     this.textures?.disposeAll();
     this.audio.dispose();
