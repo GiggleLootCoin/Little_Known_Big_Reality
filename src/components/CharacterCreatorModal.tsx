@@ -1,6 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   Check,
   Copy,
@@ -40,7 +38,8 @@ import {
   WARDROBE_SWATCHES,
   CloakStyle,
 } from '../game/characterTypes';
-import { buildPlayerAvatar, PlayerAvatarRig, updatePlayerAvatar } from '../game/playerAvatar';
+import { drawCharacter2D, drawWolfCompanion2D } from '../game/avatar2d';
+import { SURFACE_KEYART_PREVIEW } from '../game/realmArt';
 import { CharacterPortraitBadge } from './CharacterPortraitBadge';
 
 type CreatorTab = 'profiles' | 'hair' | 'face' | 'body' | 'outfit' | 'extras';
@@ -74,22 +73,17 @@ export function CharacterCreatorModal({
   const [zoom, setZoom] = useState(3.15);
   const [camY, setCamY] = useState(1.05);
   const [savedFeedback, setSavedFeedback] = useState(false);
-  const [previewLost, setPreviewLost] = useState(false);
 
-  const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const rigRef = useRef<PlayerAvatarRig | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastSyncedProfileIdRef = useRef<string>(activeProfile.id);
-  const lightsRef = useRef<{
-    key: THREE.DirectionalLight;
-    rim: THREE.DirectionalLight;
-    hemi: THREE.HemisphereLight;
-  } | null>(null);
-  const camRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const orbitRef = useRef({ yaw: 0.25, dragging: false, lastX: 0 });
+  const draftRef = useRef<CharacterAppearance>(draft);
+  const lightRef = useRef<LightPreset>(lightPreset);
+  const orbitRef = useRef({ yaw: 0.18, dragging: false, lastX: 0 });
   const zoomRef = useRef(zoom);
   const camYRef = useRef(camY);
   const animPresetRef = useRef<AnimPreset>(animPreset);
+  draftRef.current = draft;
+  lightRef.current = lightPreset;
   zoomRef.current = zoom;
   camYRef.current = camY;
   animPresetRef.current = animPreset;
@@ -105,195 +99,156 @@ export function CharacterCreatorModal({
     setDraftTitle(p.title);
   }, [activeProfileId, profiles]);
 
-  // Mount isolated 3D Character Studio viewport once
+  // Live high-DPI 2D Painterly Character Studio canvas (zero WebGL, zero context loss)
   useEffect(() => {
-    const mount = canvasMountRef.current;
-    if (!mount) return;
-    let renderer: THREE.WebGLRenderer | null = null;
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default', alpha: false });
-    } catch {
-      setPreviewLost(true);
-      return;
-    }
-    const width = mount.clientWidth || 420;
-    const height = mount.clientHeight || 520;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(width, height);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    mount.appendChild(renderer.domElement);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    let contextLost = false;
-    const onContextLost = (e: Event) => {
-      e.preventDefault();
-      contextLost = true;
-      setPreviewLost(true);
+    const bgImg = new Image();
+    bgImg.src = SURFACE_KEYART_PREVIEW;
+
+    const resize = () => {
+      const parent = canvas.parentElement;
+      const w = parent ? parent.clientWidth : 420;
+      const h = parent ? parent.clientHeight : 520;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.floor(w * dpr));
+      canvas.height = Math.max(1, Math.floor(h * dpr));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    const onContextRestored = () => {
-      contextLost = false;
-      setPreviewLost(false);
-    };
-    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
-    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0c1118');
-    sceneRef.current = scene;
-
-    let envTex: THREE.Texture | null = null;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    try {
-      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTex;
-      scene.environmentIntensity = 0.85;
-    } catch {
-      scene.environment = null;
-    } finally {
-      pmrem.dispose();
-    }
-
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 40);
-    camera.position.set(0, 1.15, 3.15);
-    camRef.current = camera;
-
-    const hemi = new THREE.HemisphereLight(0xc2daf5, 0x3b3128, 0.88);
-    scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffe1b8, 2.7);
-    key.position.set(2.8, 3.8, 3.2);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    scene.add(key);
-    const rim = new THREE.DirectionalLight(0x8ecdf5, 1.25);
-    rim.position.set(-2.5, 2.4, -2.8);
-    scene.add(rim);
-    lightsRef.current = { key, rim, hemi };
-
-    // Ornate carved stone pedestal disc with gold rim
-    const pedGeo = new THREE.CylinderGeometry(0.88, 0.98, 0.14, 48);
-    const pedMat = new THREE.MeshStandardMaterial({ color: '#1b1e24', roughness: 0.72, metalness: 0.25 });
-    const pedestal = new THREE.Mesh(pedGeo, pedMat);
-    pedestal.position.y = -0.07;
-    pedestal.receiveShadow = true;
-    scene.add(pedestal);
-
-    const rimRingGeo = new THREE.TorusGeometry(0.9, 0.015, 8, 64).rotateX(Math.PI / 2);
-    const rimRingMat = new THREE.MeshStandardMaterial({ color: '#e8cf9b', roughness: 0.25, metalness: 0.88 });
-    const rimRing = new THREE.Mesh(rimRingGeo, rimRingMat);
-    rimRing.position.y = 0.004;
-    scene.add(rimRing);
-
-    const onResize = () => {
-      if (!renderer || !mount) return;
-      const w = mount.clientWidth || 420;
-      const h = mount.clientHeight || 520;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener('resize', onResize);
+    resize();
+    window.addEventListener('resize', resize);
 
     let frameId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
+    let walkPhase = 0;
+
     const tick = () => {
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
 
-      if (!contextLost) {
-        if (animPresetRef.current === 'turn' && !orbitRef.current.dragging) {
-          orbitRef.current.yaw += dt * 0.85;
-        }
+      const w = canvas.clientWidth || 420;
+      const h = canvas.clientHeight || 520;
+      const lp = lightRef.current;
+      const anim = animPresetRef.current;
 
-        const rig = rigRef.current;
-        if (rig) {
-          rig.group.rotation.y = orbitRef.current.yaw;
-          updatePlayerAvatar(rig, dt, elapsed, {
-            speed: 0,
-            isSprinting: false,
-            isGrounded: true,
-            forcePreview: animPresetRef.current,
-          });
-        }
-
-        camera.position.set(0, camYRef.current, zoomRef.current);
-        camera.lookAt(0, camYRef.current - 0.08, 0);
-        renderer?.render(scene, camera);
+      if (anim === 'turn' && !orbitRef.current.dragging) {
+        orbitRef.current.yaw += dt * 0.9;
       }
+
+      const speedRatio = anim === 'sprint' ? 1.0 : anim === 'walk' ? 0.65 : 0;
+      if (speedRatio > 0) {
+        walkPhase += dt * (6.2 + speedRatio * 5.0);
+      }
+
+      // Rich painted studio backdrop (Sanctuary plate softened gently for contrast)
+      if (bgImg.complete && bgImg.naturalWidth > 0) {
+        const sc = Math.max(w / bgImg.naturalWidth, h / bgImg.naturalHeight) * 1.06;
+        const dw = bgImg.naturalWidth * sc;
+        const dh = bgImg.naturalHeight * sc;
+        ctx.save();
+        ctx.filter =
+          lp === 'golden'
+            ? 'brightness(0.48) saturate(1.12)'
+            : lp === 'mystic'
+              ? 'brightness(0.36) hue-rotate(18deg) saturate(1.22)'
+              : 'brightness(0.42) saturate(0.7)';
+        ctx.drawImage(bgImg, (w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = lp === 'mystic' ? '#09131d' : lp === 'golden' ? '#14100d' : '#12161f';
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Soft studio rim glow behind character
+      const glow = ctx.createRadialGradient(w * 0.5, h * 0.45, 24, w * 0.5, h * 0.48, Math.max(w, h) * 0.52);
+      if (lp === 'golden') {
+        glow.addColorStop(0, 'rgba(255, 214, 138, 0.24)');
+        glow.addColorStop(1, 'rgba(8, 10, 14, 0.62)');
+      } else if (lp === 'mystic') {
+        glow.addColorStop(0, 'rgba(116, 232, 255, 0.24)');
+        glow.addColorStop(1, 'rgba(6, 12, 20, 0.68)');
+      } else {
+        glow.addColorStop(0, 'rgba(232, 240, 255, 0.22)');
+        glow.addColorStop(1, 'rgba(10, 12, 18, 0.66)');
+      }
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w, h);
+
+      // Compute zoom & vertical framing so both full-body and close-up face views stay perfectly framed
+      const zoomNorm = 3.15 / Math.max(0.95, zoomRef.current);
+      const zoomFactor = Math.min(2.2, Math.max(0.75, zoomNorm));
+      const baseScale = Math.min(w / 240, h / 260) * 1.04 * zoomFactor;
+      const feetY =
+        h * 0.84 +
+        (camYRef.current - 1.05) * h * 1.35 +
+        Math.max(0, zoomFactor - 1) * h * 0.42;
+
+      // Ornate golden stone studio pedestal ring
+      ctx.save();
+      const pedW = 92 * Math.min(1.5, Math.max(0.8, zoomNorm * 0.85));
+      const pedH = 22 * Math.min(1.5, Math.max(0.8, zoomNorm * 0.85));
+      const pg = ctx.createLinearGradient(w * 0.5 - pedW, feetY, w * 0.5 + pedW, feetY + pedH);
+      pg.addColorStop(0, '#181c22');
+      pg.addColorStop(0.5, '#2b3038');
+      pg.addColorStop(1, '#14171c');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, feetY + 6, pedW, pedH, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = lp === 'mystic' ? 'rgba(130, 232, 255, 0.75)' : 'rgba(232, 207, 155, 0.82)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.restore();
+
+      const rimCol =
+        lp === 'mystic'
+          ? 'rgba(130, 236, 255, 0.55)'
+          : lp === 'studio'
+            ? 'rgba(255, 255, 255, 0.45)'
+            : 'rgba(255, 224, 154, 0.55)';
+
+      drawWolfCompanion2D(
+        ctx,
+        w * 0.5 - Math.min(92, w * 0.2),
+        feetY + 8,
+        baseScale * 0.72,
+        elapsed,
+        walkPhase,
+        speedRatio,
+        1
+      );
+
+      drawCharacter2D(ctx, draftRef.current, {
+        x: w * 0.5 + Math.min(18, w * 0.04),
+        y: feetY,
+        scale: baseScale * 1.08,
+        time: elapsed,
+        walkPhase,
+        speedRatio,
+        facing: 1,
+        viewAngle: orbitRef.current.yaw,
+        windStrength: anim === 'sprint' ? 1.4 : anim === 'walk' ? 1.15 : 0.9,
+        highlightRim: rimCol,
+        profileId: lastSyncedProfileIdRef.current,
+      });
+
       frameId = requestAnimationFrame(tick);
     };
     frameId = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(frameId);
-      window.removeEventListener('resize', onResize);
-      renderer?.domElement.removeEventListener('webglcontextlost', onContextLost);
-      renderer?.domElement.removeEventListener('webglcontextrestored', onContextRestored);
-      rigRef.current?.dispose();
-      rigRef.current = null;
-      envTex?.dispose();
-      scene.environment = null;
-      pedGeo.dispose();
-      pedMat.dispose();
-      rimRingGeo.dispose();
-      rimRingMat.dispose();
-      renderer?.dispose();
-      if (renderer?.domElement && renderer.domElement.parentNode === mount) {
-        mount.removeChild(renderer.domElement);
-      }
+      window.removeEventListener('resize', resize);
     };
   }, []);
-
-  // Rebuild 3D preview avatar whenever appearance draft updates
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    if (rigRef.current) {
-      scene.remove(rigRef.current.group);
-      rigRef.current.dispose();
-    }
-    const nextRig = buildPlayerAvatar(draft);
-    nextRig.group.rotation.y = orbitRef.current.yaw;
-    scene.add(nextRig.group);
-    rigRef.current = nextRig;
-  }, [draft]);
-
-  // Apply lighting preset
-  useEffect(() => {
-    const lights = lightsRef.current;
-    const scene = sceneRef.current;
-    if (!lights || !scene) return;
-    if (lightPreset === 'golden') {
-      scene.background = new THREE.Color('#14100d');
-      lights.key.color.setHex(0xffddb0);
-      lights.key.intensity = 2.9;
-      lights.rim.color.setHex(0x88b8e8);
-      lights.rim.intensity = 1.25;
-      lights.hemi.color.setHex(0xc8dcf5);
-      lights.hemi.groundColor.setHex(0x4d3a28);
-    } else if (lightPreset === 'studio') {
-      scene.background = new THREE.Color('#12161f');
-      lights.key.color.setHex(0xffffff);
-      lights.key.intensity = 2.6;
-      lights.rim.color.setHex(0xd6e8ff);
-      lights.rim.intensity = 1.4;
-      lights.hemi.color.setHex(0xe8eff8);
-      lights.hemi.groundColor.setHex(0x3a3e46);
-    } else {
-      scene.background = new THREE.Color('#09131d');
-      lights.key.color.setHex(0x9ce8f5);
-      lights.key.intensity = 2.45;
-      lights.rim.color.setHex(0xf2ca74);
-      lights.rim.intensity = 1.55;
-      lights.hemi.color.setHex(0x7cc8de);
-      lights.hemi.groundColor.setHex(0x1f2238);
-    }
-  }, [lightPreset]);
 
   const setField = <K extends keyof CharacterAppearance>(key: K, val: CharacterAppearance[K]) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
@@ -376,13 +331,13 @@ export function CharacterCreatorModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#06090f]/95 text-[#f4efe6] flex flex-col lg:flex-row overflow-hidden">
-      {/* LEFT: Live 3D Full-Body Character Preview */}
+      {/* LEFT: Live 2D Painterly Full-Body Character Preview */}
       <div className="relative flex-1 min-h-[42vh] lg:min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-[#d8b468]/25 bg-[#0a0f17]">
         {/* Header bar */}
         <div className="absolute top-3 inset-x-4 z-10 flex items-center justify-between gap-2 pointer-events-none">
           <div className="pointer-events-auto">
             <div className="font-mono-tech text-[10px] tracking-[0.2em] uppercase text-[#e8cf9b]">
-              3D Character Studio
+              2D Character Studio
             </div>
             <div className="font-display text-xl sm:text-2xl text-white font-semibold leading-tight">
               {draftName || 'Custom Character'}
@@ -402,9 +357,8 @@ export function CharacterCreatorModal({
           </div>
         </div>
 
-        {/* Dedicated WebGL Mount */}
+        {/* Dedicated 2D Live Canvas */}
         <div
-          ref={canvasMountRef}
           onPointerDown={(e) => {
             orbitRef.current.dragging = true;
             orbitRef.current.lastX = e.clientX;
@@ -422,17 +376,10 @@ export function CharacterCreatorModal({
           onPointerCancel={() => {
             orbitRef.current.dragging = false;
           }}
-          className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
-        />
-        {previewLost && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0a0f17]/95 p-6 text-center">
-            <CharacterPortraitBadge profile={{ ...activeProfile, appearance: draft }} className="w-28 h-28 rounded-xl border border-[#e8cf9b]/60 mb-4" />
-            <p className="font-display text-lg text-[#f3dfb6]">Live 3D Preview Paused</p>
-            <p className="mt-1 max-w-xs text-xs text-white/65">
-              This device temporarily paused the second 3D viewport. Your edits still save and appear immediately inside the world.
-            </p>
-          </div>
-        )}
+          className="relative w-full h-full cursor-grab active:cursor-grabbing touch-none overflow-hidden"
+        >
+          <canvas ref={canvasRef} className="w-full h-full block" />
+        </div>
 
         {/* Preview controls bar */}
         <div className="absolute bottom-3 inset-x-3 sm:inset-x-5 z-10 flex flex-wrap items-center justify-between gap-2 bg-[#090d14]/88 border border-[#d8b468]/30 rounded-lg px-3 py-2">

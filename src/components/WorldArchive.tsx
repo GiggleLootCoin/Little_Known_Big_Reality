@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ARCHIVE_BOOKS, ARCHIVE_SECTIONS, ArchiveSection } from '../game/worldArchive';
+import { ARCHIVE_BOOK_IMAGES, ARCHIVE_SECTION_IMAGES, SHOWCASE_BANNERS } from '../game/referenceArt';
+import { ArtworkFrame } from './ArtworkFrame';
 import { BookOpen, Search, Landmark, X, MessageCircle, ChevronRight } from 'lucide-react';
 
 const TAP_IN_WORKER_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
@@ -104,22 +106,34 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
 
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-xl border border-[#d7b879]/25 p-4 sm:p-5"
-        style={{background:'linear-gradient(115deg,rgba(25,30,34,.97),rgba(48,38,27,.93) 52%,rgba(11,24,27,.97))'}}>
-        <div className="absolute inset-0 opacity-30 pointer-events-none" style={{backgroundImage:'radial-gradient(ellipse at 12% 18%,rgba(220,177,102,.35),transparent 38%),radial-gradient(ellipse at 86% 78%,rgba(69,158,147,.24),transparent 42%)'}}/>
-        <div className="relative flex items-start gap-3">
-          <div className="rounded-lg border border-[#e8cf9b]/40 bg-black/25 p-2.5 text-[#e8cf9b]"><Landmark className="w-6 h-6"/></div>
+      <ArtworkFrame
+        src={SHOWCASE_BANNERS.worldArchiveHero}
+        alt="The Library of Alexandria & World Archive"
+        variant="banner"
+        scrim
+        className="rounded-xl border border-[#d7b879]/30 h-36 sm:h-44 flex items-end"
+      >
+        <div className="relative z-10 w-full p-4 sm:p-5 flex items-end gap-3">
+          <div className="rounded-lg border border-[#e8cf9b]/45 bg-[#090d14]/75 p-2 text-[#e8cf9b] shrink-0">
+            <Landmark className="w-5 h-5" />
+          </div>
           <div className="min-w-0">
-            <div className="font-mono-tech text-[9px] tracking-[.22em] uppercase text-[#e8cf9b]">The living archive · first-person discovery</div>
-            <h3 className="font-display text-xl sm:text-2xl text-white mt-1">The Keepers of the Long Memory</h3>
-            <p className="text-xs text-white/70 leading-relaxed mt-1">Explore ancient engineering, great libraries, the world clock and the human secrets of Area 15. Read, search, question and build.</p>
+            <div className="font-mono-tech text-[9px] tracking-[.22em] uppercase text-[#e8cf9b]">
+              The living archive · first-person discovery
+            </div>
+            <h3 className="font-display text-xl sm:text-2xl text-white mt-0.5 leading-tight">
+              The Keepers of the Long Memory
+            </h3>
+            <p className="text-xs text-white/80 leading-relaxed mt-0.5 line-clamp-2">
+              Explore ancient engineering, great libraries, the world clock and the human secrets of Area 15. Read, search, question and build.
+            </p>
           </div>
         </div>
-      </div>
+      </ArtworkFrame>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {ARCHIVE_SECTIONS.map((item) => (
           <button key={item.id} onClick={() => {setSection(item.id);setSelectedId('');}}
-            className={`shrink-0 rounded-lg border px-3 py-2 text-left transition-colors ${section===item.id?'border-[#e8cf9b]/70 bg-[#e8cf9b]/15 text-[#f6e5c3]':'border-white/10 bg-white/[.03] text-white/65 hover:bg-white/10'}`}>
+            className={`shrink-0 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${section===item.id?'border-[#e8cf9b]/70 bg-[#e8cf9b]/15 text-[#f6e5c3]':'border-white/10 bg-white/[.03] text-white/65 hover:bg-white/10'}`}>
             <span className="block text-xs font-semibold">{item.label}</span>
             <span className="block text-[9px] opacity-65 mt-0.5">{item.kicker}</span>
           </button>
@@ -131,28 +145,65 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
         {search && <button type="button" onClick={()=>setSearch('')} aria-label="Clear search"><X className="w-4 h-4 text-white/55"/></button>}
       </label>
       <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,.82fr)_minmax(0,1.18fr)] gap-3 min-h-[280px]">
-        <div className="rounded-lg border border-white/10 bg-black/20 overflow-y-auto max-h-[42vh]">
-          {books.map((book)=>(
-            <button key={book.id} onClick={()=>setSelectedId(book.id)} className={`w-full text-left p-3 border-b border-white/[.07] last:border-0 ${selected?.id===book.id?'bg-[#d7b879]/12':'hover:bg-white/[.04]'}`}>
-              <span className="flex items-start gap-2"><BookOpen className="w-4 h-4 text-[#d7b879] mt-0.5 shrink-0"/><span className="min-w-0"><span className="block text-sm text-white font-medium">{book.title}</span><span className="block text-[10px] text-white/45 mt-1">{book.era}</span></span><ChevronRight className="w-3.5 h-3.5 text-white/30 ml-auto mt-1 shrink-0"/></span>
-            </button>
-          ))}
+        <div className="rounded-lg border border-white/10 bg-black/20 overflow-y-auto max-h-[46vh]">
+          {books.map((book) => {
+            const thumb = ARCHIVE_BOOK_IMAGES[book.id] || ARCHIVE_SECTION_IMAGES[section];
+            return (
+              <button key={book.id} onClick={()=>setSelectedId(book.id)} className={`w-full text-left p-2.5 border-b border-white/[.07] last:border-0 transition-colors cursor-pointer ${selected?.id===book.id?'bg-[#d7b879]/14':'hover:bg-white/[.04]'}`}>
+                <span className="flex items-center gap-2.5">
+                  <ArtworkFrame
+                    src={thumb}
+                    alt={book.title}
+                    variant="thumbnail"
+                    className="w-11 h-11 rounded-md border border-white/15 shrink-0"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm text-white font-medium truncate">{book.title}</span>
+                    <span className="block text-[10px] text-white/50 mt-0.5 truncate">{book.era}</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-white/30 ml-auto shrink-0"/>
+                </span>
+              </button>
+            );
+          })}
           {books.length===0 && <p className="p-4 text-xs text-white/55">No entries match this search.</p>}
         </div>
-        <article className="rounded-lg border border-[#d7b879]/20 bg-[#15191b]/85 p-4 overflow-y-auto max-h-[42vh] select-text">
+        <article className="rounded-lg border border-[#d7b879]/20 bg-[#15191b]/85 overflow-y-auto max-h-[46vh] select-text">
           {selected ? <>
-            <div className="font-mono-tech text-[9px] tracking-[.16em] uppercase text-[#d7b879]">{selected.category} · {selected.era}</div>
-            <h4 className="font-display text-xl text-white mt-2">{selected.title}</h4>
-            <p className="text-[12px] leading-[1.75] text-white/80 mt-3">{selected.body}</p>
-            <ul className="mt-3 space-y-2">{selected.detail.map((line,i)=><li key={i} className="flex gap-2 text-[11px] leading-relaxed text-white/70"><span className="text-[#d7b879]">◆</span><span>{line}</span></li>)}</ul>
-            {selected.source && <a href={selected.source} target="_blank" rel="noreferrer" className="inline-flex mt-4 text-[10px] text-[#e8cf9b] underline underline-offset-4">Reference: {selected.sourceLabel}</a>}
-          </> : <p className="text-sm text-white/50">Choose an entry from the archive.</p>}
+            <ArtworkFrame
+              src={ARCHIVE_BOOK_IMAGES[selected.id] || ARCHIVE_SECTION_IMAGES[section]}
+              alt={selected.title}
+              variant="banner"
+              scrim
+              className="h-36 sm:h-40 w-full border-b border-white/10 flex items-end"
+            >
+              <div className="relative z-10 p-3.5 w-full">
+                <div className="font-mono-tech text-[9px] tracking-[.16em] uppercase text-[#e8cf9b]">
+                  {selected.category} · {selected.era}
+                </div>
+                <h4 className="font-display text-xl text-white mt-0.5 leading-snug">{selected.title}</h4>
+              </div>
+            </ArtworkFrame>
+            <div className="p-4">
+              <p className="text-[12px] leading-[1.75] text-white/85">{selected.body}</p>
+              <ul className="mt-3 space-y-2">{selected.detail.map((line,i)=><li key={i} className="flex gap-2 text-[11px] leading-relaxed text-white/75"><span className="text-[#d7b879]">◆</span><span>{line}</span></li>)}</ul>
+              {selected.source && <a href={selected.source} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 mt-4 text-[10px] text-[#e8cf9b] underline underline-offset-4"><BookOpen className="w-3 h-3" />Reference: {selected.sourceLabel}</a>}
+            </div>
+          </> : <p className="p-4 text-sm text-white/50">Choose an entry from the archive.</p>}
         </article>
       </div>
       <div className="rounded-lg border border-white/10 bg-black/20 overflow-hidden">
-        <button onClick={()=>setShowLibrarian(v=>!v)} className="w-full flex items-center justify-between gap-3 p-3 text-left">
-          <span className="flex items-center gap-2 text-sm text-[#f1dfbd]"><MessageCircle className="w-4 h-4"/> Speak with the travelling librarian</span>
-          <span className="text-[10px] text-white/45">{showLibrarian?'Close':'Open conversation'}</span>
+        <button onClick={()=>setShowLibrarian(v=>!v)} className="w-full flex items-center justify-between gap-3 p-2.5 text-left hover:bg-white/[.03] transition-colors cursor-pointer">
+          <span className="flex items-center gap-2.5 text-sm text-[#f1dfbd]">
+            <ArtworkFrame
+              src={SHOWCASE_BANNERS.travellingLibrarian}
+              alt="Travelling Librarian"
+              variant="portrait"
+              className="w-9 h-9 rounded-md border border-[#e8cf9b]/45 shrink-0"
+            />
+            <span className="flex items-center gap-1.5"><MessageCircle className="w-4 h-4 shrink-0"/> Speak with the travelling librarian</span>
+          </span>
+          <span className="text-[10px] text-white/45 shrink-0">{showLibrarian?'Close':'Open conversation'}</span>
         </button>
         {showLibrarian && <div className="px-3 pb-3 space-y-3">
           <div className="max-h-36 overflow-y-auto space-y-2 select-text">{conversation.length===0?<p className="text-[11px] text-white/55">“Ask carefully. A good question can open a thousand doors; a careless answer can close them.”</p>:conversation.map((item,i)=><div key={i} className="space-y-1"><p className="text-[11px] text-[#e8cf9b]">You: {item.q}</p><p className="text-[11px] leading-relaxed text-white/75">Archivist: {item.a}</p></div>)}</div>

@@ -1,35 +1,46 @@
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { HarmonicAudioEngine, FootstepSurface } from './audio';
-import { CharacterVisual } from './characters';
+import { HarmonicAudioEngine } from './audio';
+import { drawCharacter2D, drawWolfCompanion2D } from './avatar2d';
+import {
+  getCharacterSprite,
+  getNaturalCharacterFilter,
+  preloadCharacterSprites,
+  resolveGuestSpriteKey,
+  resolveNpcSpriteKey,
+} from './characterSprites';
 import {
   ARCHWAY_Z,
+  ARTIFACTS,
   ArtifactDef,
   CAMPFIRE_POS,
-  CAMPFIRE_SEAT_POS,
+  CHARACTERS,
   CharacterDef,
   DISCOVERY_NODES,
   DiscoveryNodeDef,
-  HIDDEN_Y,
+  LIBRARY_LECTERNS,
   LibraryLecternDef,
   REALM_META,
   RealmLayer,
-  SURFACE_Y,
+  TECH_STATIONS,
   TechStationDef,
   TIME_MACHINE_POS,
   TimeTravelGuestDef,
 } from './data';
-import { buildDualWorld, NodeVisual, WorldRefs } from './geometry';
-import { ArtifactVisual, LibraryLecternVisual, TechStationVisual } from './realms';
-import { generateProceduralTextures, ProceduralTexturePack } from './textures';
+import { REALM_ART, RealmArtConfig } from './realmArt';
 import type { GameSaveData, GraphicsQuality } from './saveSystem';
 import { CharacterAppearance, PRESET_CHARACTER_PROFILES } from './characterTypes';
-import { buildPlayerAvatar, PlayerAvatarRig, updatePlayerAvatar } from './playerAvatar';
+import {
+  buildCamera3D,
+  buildRealmProps3D,
+  Camera3D,
+  CompassPin,
+  drawCompassHUD,
+  drawSkyPanorama360,
+  drawWorldProp3D,
+  projectPoint3D,
+  renderPerspectiveGround,
+  screenToWorldGround,
+  WorldProp3D,
+} from './world3d';
 
 export interface EngineCallbacks {
   onStateChange: (snapshot: EngineSnapshot) => void;
@@ -78,382 +89,125 @@ export interface EngineSnapshot {
   cameraMode: 'first-person' | 'cinematic' | 'overview';
 }
 
-const _fwd = new THREE.Vector3();
-const _right = new THREE.Vector3();
-const _move = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
-const _lookTarget = new THREE.Vector3();
-const _pointer = new THREE.Vector2();
-const _raycaster = new THREE.Raycaster();
-const _colorA = new THREE.Color();
-const _colorB = new THREE.Color();
-const _colorOut = new THREE.Color();
-const _burstColor = new THREE.Color();
+interface PlacedItem3D<T> {
+  def: T;
+  x: number;
+  y: number;
+  z: number;
+  phase: number;
+}
 
-const SURFACE_SKY_BG = new THREE.Color(0x5c80a8);
-const SURFACE_SKY_TOP = new THREE.Color(0x0e2a54);
-const SURFACE_SKY_MID = new THREE.Color(0x3b6fa2);
-const SURFACE_SKY_HOR = new THREE.Color(0xdfb282);
-
-const CINEMATIC_GRADE_SHADER = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uVignette: { value: 0.0 },
-    uContrast: { value: 1.045 },
-    uSaturation: { value: 1.08 },
-    uWarmth: { value: 0.015 },
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    uniform float uVignette;
-    uniform float uContrast;
-    uniform float uSaturation;
-    uniform float uWarmth;
-    varying vec2 vUv;
-
-    float ditherHash(vec2 p) {
-      return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-    }
-
-    void main() {
-      vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 col = max(texel.rgb, vec3(0.0));
-
-      // Gentle optical filmic S-curve contrast
-      col = pow(col, vec3(1.0 / 1.02));
-      col = (col - 0.5) * uContrast + 0.5;
-      col = max(col, vec3(0.0));
-
-      // Subtle split-tone: warm sunlit highlights, cool sapphire deep shadows
-      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      vec3 shadowTint = vec3(0.95, 0.98, 1.05);
-      vec3 highlightTint = vec3(1.0 + uWarmth, 1.0 + uWarmth * 0.45, 1.0 - uWarmth * 0.55);
-      col *= mix(shadowTint, highlightTint, smoothstep(0.15, 0.85, lum));
-
-      // Refined saturation boost
-      float gray = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(gray), col, uSaturation);
-
-      // Soft optical lens vignette
-      vec2 centered = (vUv - 0.5) * vec2(1.08, 1.0);
-      float vig = 1.0 - smoothstep(0.42, 0.96, length(centered)) * uVignette;
-      col *= vig;
-
-      // Imperceptible anti-banding film dither
-      col += (ditherHash(vUv * vec2(1920.0, 1080.0)) - 0.5) * (1.0 / 255.0);
-
-      gl_FragColor = vec4(max(col, vec3(0.0)), texel.a);
-    }
-  `,
-};
+interface AmbientMote3D {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  r: number;
+  phase: number;
+  secondary: boolean;
+}
 
 interface BurstParticle {
-  mesh: THREE.Sprite;
-  vel: THREE.Vector3;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
   life: number;
   maxLife: number;
+  r: number;
+  color: string;
 }
 
-function createSkyDome(skyTex?: THREE.Texture): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(280, 56, 32);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      uTime: { value: 0 },
-      uTop: { value: SURFACE_SKY_TOP.clone() },
-      uMid: { value: SURFACE_SKY_MID.clone() },
-      uHorizon: { value: SURFACE_SKY_HOR.clone() },
-      uSunDir: { value: new THREE.Vector3(0.55, 0.34, -0.58).normalize() },
-      uSunGlow: { value: new THREE.Color(0xffe9be) },
-      uEraTint: { value: new THREE.Color(0xffffff) },
-      uStarIntensity: { value: 0.35 },
-      uSkyTex: { value: skyTex || null },
-      uHasSkyTex: { value: skyTex ? 1.0 : 0.0 },
-    },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform vec3 uTop;
-      uniform vec3 uMid;
-      uniform vec3 uHorizon;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunGlow;
-      uniform vec3 uEraTint;
-      uniform float uStarIntensity;
-      uniform sampler2D uSkyTex;
-      uniform float uHasSkyTex;
-      varying vec3 vDir;
-
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float noise2(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i);
-        float b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0));
-        float d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 5; i++) {
-          v += a * noise2(p);
-          p = rot * p * 2.03 + vec2(11.3, 7.7);
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      void main() {
-        vec3 d = normalize(vDir);
-        float h = clamp(d.y, 0.0, 1.0);
-        // Clean azure zenith down to crisp sunlit horizon (no murky haze wash)
-        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
-        col = mix(col, uTop, smoothstep(0.24, 0.82, h));
-
-        // Sample strictly the UPPER sky half (v: 0.515..0.985) of the cumulus panorama so clouds never flip
-        if (uHasSkyTex > 0.5) {
-          float az = atan(d.z, d.x) / 6.2831853 + 0.5;
-          float panoV = 0.515 + clamp(d.y * 0.46, 0.0, 0.465);
-          vec2 pUv = vec2(az * 2.0 + uTime * 0.0018, panoV);
-          vec3 pano = texture2D(uSkyTex, pUv).rgb;
-          float panoWeight = smoothstep(-0.04, 0.06, d.y) * smoothstep(0.95, 0.28, d.y);
-          vec3 tintedPano = pano * mix(vec3(1.0), mix(uHorizon, uMid, clamp(d.y * 1.4, 0.0, 1.0)) * 1.18, 0.22);
-          col = mix(col, tintedPano, panoWeight * 0.84);
-        }
-
-        // Subtle high-zenith evening stars only when darkness/twilight calls for them
-        if (uStarIntensity > 0.05 && d.y > 0.26) {
-          vec2 starUv = vec2(atan(d.z, d.x) * 52.0, d.y * 104.0);
-          vec2 cell = floor(starUv);
-          vec2 f = fract(starUv) - 0.5;
-          float rnd = hash21(cell);
-          if (rnd > 0.89) {
-            vec2 offset = vec2(hash21(cell + 17.3) - 0.5, hash21(cell + 43.1) - 0.5) * 0.65;
-            float dist = length(f - offset);
-            float twinkle = 0.72 + 0.28 * sin(uTime * (2.0 + rnd * 3.0) + rnd * 40.0);
-            float star = smoothstep(0.13, 0.0, dist) * twinkle * smoothstep(0.28, 0.62, d.y);
-            vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.94, 0.82), fract(rnd * 13.7));
-            col += starCol * star * uStarIntensity * 0.55;
-          }
-        }
-
-        float sunAlign = max(dot(d, uSunDir), 0.0);
-
-        // Dual drifting volumetric cloud decks (crisp sunlit cream tops, cool slate-blue shadowed undersides)
-        if (d.y > 0.05) {
-          float altMask = smoothstep(0.05, 0.20, d.y) * smoothstep(0.99, 0.72, d.y);
-
-          // Deck 1: lower bold fair-weather cumulus sweeping steadily across the sky
-          vec2 cUv1 = (d.xz / (d.y + 0.24)) * 0.92 + vec2(uTime * 0.019, uTime * 0.005);
-          float cShape1 = fbm(cUv1);
-          float cBillow1 = fbm(cUv1 * 2.25 - vec2(uTime * 0.007, 0.0));
-          float density1 = smoothstep(0.49, 0.74, cShape1 * 0.68 + cBillow1 * 0.32);
-          float litShift1 = fbm(cUv1 + normalize(uSunDir.xz + vec2(0.001)) * 0.11);
-          float rimLight1 = smoothstep(0.32, 0.82, litShift1);
-          vec3 cShadow1 = mix(vec3(0.56, 0.66, 0.78), uMid * 0.88, 0.38);
-          vec3 cTop1 = mix(vec3(0.98, 0.97, 0.94), uSunGlow * 1.12, pow(sunAlign, 2.2) * 0.55);
-          vec3 cCol1 = mix(cShadow1, cTop1, clamp(rimLight1 * 0.78 + cBillow1 * 0.28, 0.0, 1.0));
-          col = mix(col, cCol1, density1 * altMask * 0.66);
-
-          // Deck 2: higher faster wispy cirrus catching golden sunlight
-          vec2 cUv2 = (d.xz / (d.y + 0.16)) * 1.75 + vec2(uTime * 0.032, -uTime * 0.008);
-          float cShape2 = fbm(cUv2);
-          float cDetail2 = fbm(cUv2 * 2.8 + vec2(uTime * 0.011, 0.0));
-          float density2 = smoothstep(0.58, 0.86, cShape2 * 0.62 + cDetail2 * 0.38);
-          vec3 cCol2 = mix(vec3(0.86, 0.91, 0.97), uSunGlow * 1.08, pow(sunAlign, 2.5) * 0.55);
-          col = mix(col, cCol2, density2 * altMask * 0.34);
-        }
-
-        // Crisp solar disc + subtle clear-sky corona
-        col += uSunGlow * (pow(sunAlign, 18.0) * 0.14 + pow(sunAlign, 72.0) * 0.26 + pow(sunAlign, 380.0) * 1.35);
-        col *= uEraTint;
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-  return new THREE.Mesh(geo, mat);
-}
-
-interface DriftingCloud {
-  group: THREE.Group;
+interface SoaringBird {
+  u: number;
+  v: number;
   speed: number;
-  baseX: number;
-  baseZ: number;
-  baseY: number;
-  span: number;
+  wingPhase: number;
+  size: number;
+  dir: 1 | -1;
 }
 
-function createDriftingClouds(): { group: THREE.Group; clouds: DriftingCloud[] } {
-  const group = new THREE.Group();
-  const clouds: DriftingCloud[] = [];
-
-  // Shared sculpted puff geometry tinted warm cream on top & cool blue-grey underneath (zero haze/fog!)
-  const puffGeo = new THREE.SphereGeometry(1, 14, 12);
-  const posAttr = puffGeo.attributes.position;
-  const colArr = new Float32Array(posAttr.count * 3);
-  const cTop = new THREE.Color(0xfffaf0);
-  const cBot = new THREE.Color(0xa6b9cf);
-  const tmp = new THREE.Color();
-  for (let i = 0; i < posAttr.count; i++) {
-    const ny = THREE.MathUtils.clamp((posAttr.getY(i) + 1) * 0.5, 0, 1);
-    const smoothT = ny * ny * (3 - 2 * ny);
-    tmp.copy(cBot).lerp(cTop, smoothT);
-    colArr[i * 3] = tmp.r;
-    colArr[i * 3 + 1] = tmp.g;
-    colArr[i * 3 + 2] = tmp.b;
-  }
-  puffGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
-
-  const cloudMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96,
-    metalness: 0.0,
-    emissive: new THREE.Color(0x3a4a5e),
-    emissiveIntensity: 0.22,
-  });
-
-  const rnd = (seed: number) => {
-    const x = Math.sin(seed * 91.7) * 43758.5453;
-    return x - Math.floor(x);
-  };
-
-  const count = 18;
-  for (let i = 0; i < count; i++) {
-    const cg = new THREE.Group();
-    const puffs = 5 + (i % 4);
-    const scaleBase = 1.0 + rnd(i * 13 + 3) * 0.95;
-
-    for (let p = 0; p < puffs; p++) {
-      const puff = new THREE.Mesh(puffGeo, cloudMat);
-      const t = (p / Math.max(1, puffs - 1)) - 0.5;
-      const sx = (4.2 + rnd(i * 31 + p * 7) * 3.8) * scaleBase;
-      const sy = (1.6 + rnd(i * 37 + p * 11) * 1.9 + (1 - Math.abs(t) * 1.5) * 1.1) * scaleBase;
-      const sz = (3.4 + rnd(i * 41 + p * 5) * 2.8) * scaleBase;
-      puff.scale.set(sx, sy, sz);
-      puff.position.set(
-        t * 14.5 * scaleBase + (rnd(i * 19 + p) - 0.5) * 3.0,
-        (1 - Math.abs(t) * 1.4) * 1.5 * scaleBase + (rnd(i * 23 + p) - 0.5) * 0.8,
-        (rnd(i * 29 + p) - 0.5) * 4.5 * scaleBase
-      );
-      cg.add(puff);
-    }
-
-    const angle = (i / count) * Math.PI * 2 + rnd(i * 7) * 0.35;
-    const dist = 42 + rnd(i * 17 + 5) * 115;
-    const baseX = Math.cos(angle) * dist;
-    const baseZ = Math.sin(angle) * dist;
-    const baseY = 44 + rnd(i * 43 + 9) * 28;
-    cg.position.set(baseX, baseY, baseZ);
-    cg.rotation.y = rnd(i * 53) * Math.PI * 2;
-    group.add(cg);
-
-    clouds.push({
-      group: cg,
-      speed: 1.15 + rnd(i * 61 + 2) * 1.65,
-      baseX,
-      baseZ,
-      baseY,
-      span: 195,
-    });
-  }
-
-  return { group, clouds };
+interface AirshipSprite {
+  u: number;
+  v: number;
+  speed: number;
+  scale: number;
+  bobPhase: number;
 }
 
+interface PulseWave3D {
+  x: number;
+  z: number;
+  radius: number;
+  maxRadius: number;
+  alpha: number;
+  color: string;
+}
+
+interface Renderable3D {
+  depth: number;
+  draw: () => void;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+function hexToRgbStr(hex: string): string {
+  const c = (hex || '#e8cf9b').replace('#', '');
+  const full = c.length === 3 ? c.split('').map((x) => x + x).join('') : c.padEnd(6, '8');
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return '232, 207, 155';
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
+
+function colorIntToHex(n: number): string {
+  return `#${n.toString(16).padStart(6, '0')}`;
+}
+
+function distXZ(x1: number, z1: number, x2: number, z2: number): number {
+  return Math.hypot(x1 - x2, z1 - z2);
+}
+
+/**
+ * Full 360-Degree Software-3D Perspective World Engine on Canvas 2D.
+ * Zero WebGL fragility — delivers genuine open-world omnidirectional movement,
+ * 360-degree camera look, perspective textured stone plazas & reflecting water,
+ * depth-sorted 3D monuments & foliage, and photorealistic explorer/NPC figures.
+ */
 export class SanctuaryEngine {
-  private container: HTMLElement;
+  private mount: HTMLElement;
   private callbacks: EngineCallbacks;
-  private renderer!: THREE.WebGLRenderer;
-  private scene!: THREE.Scene;
-  private camera!: THREE.PerspectiveCamera;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
-  private skyDome!: THREE.Mesh;
-  private cloudGroup!: THREE.Group;
-  private driftingClouds: DriftingCloud[] = [];
-
-  private textures!: ProceduralTexturePack;
-  private world!: WorldRefs;
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
   private audio = new HarmonicAudioEngine();
 
-  private isSoftwareGl = false;
-  private graphicsQuality: GraphicsQuality = 'high';
-  private useComposer = true;
-  private frameId = 0;
+  private images: Partial<Record<string, HTMLImageElement>> = {};
+  private rafId = 0;
   private lastTime = 0;
   private elapsed = 0;
   private disposed = false;
 
-  private sunLight!: THREE.DirectionalLight;
-  private hemiLight!: THREE.HemisphereLight;
-  private rimLight!: THREE.DirectionalLight;
-  private hiddenLights: THREE.PointLight[] = [];
+  private viewW = 1280;
+  private viewH = 720;
+  private dpr = 1;
 
-  private burstPool: BurstParticle[] = [];
-
-  private pulseRing!: THREE.Mesh;
-  private pulseDome!: THREE.Mesh;
-  private pulseActive = false;
-  private pulseRadius = 0;
-  private pulseOrigin = new THREE.Vector3();
-  private pulseBoost = 0;
-
+  // Game state
   private mode: 'title' | 'playing' = 'title';
   private realm: RealmLayer = 'surface';
-  private realmBlend = 0;
-  private targetBlend = 0;
-  private cameraMode: 'first-person' | 'cinematic' | 'overview' = 'first-person';
-
-  private playerPos = new THREE.Vector3(0, SURFACE_Y + 1.72, 11.4);
-  private playerVel = new THREE.Vector3();
-  private playerAvatar: PlayerAvatarRig | null = null;
-  private activeProfileId = PRESET_CHARACTER_PROFILES[0].id;
-  private prevYaw = 0;
-  private verticalVel = 0;
-  private jumpOffset = 0;
-  private isGrounded = true;
-  private yaw = 0;
-  private pitch = 0.04;
-  private targetYaw = 0;
-  private targetPitch = 0.04;
-  private currentFov = 58;
+  private cameraMode: 'first-person' | 'cinematic' | 'overview' = 'cinematic';
+  private quality: GraphicsQuality = 'high';
   private lookSensitivity = 1.0;
   private invertY = false;
-
-  private transitioning = false;
-  private transitionProgress = 0;
-  private transitionFrom = new THREE.Vector3();
-  private transitionTo = new THREE.Vector3();
-  private transitionTargetRealm: RealmLayer = 'hidden';
-  private transitionCooldown = 0;
-  private veilFlash = 0;
-
-  private enteringFromTitle = false;
-  private enterProgress = 0;
 
   private discoveredIds = new Set<string>();
   private metIds = new Set<string>();
@@ -462,624 +216,1849 @@ export class SanctuaryEngine {
   private masteredTechIds = new Set<string>();
   private techFrequencies: Record<string, number> = {};
   private techPowerLevels: Record<string, number> = {};
-  private gamepadConnected = false;
-  private prevGamepadButtons: boolean[] = [];
-
-  private nearbyNode: NodeVisual | null = null;
-  private nearbyChar: CharacterVisual | null = null;
-  private nearbyLectern: LibraryLecternVisual | null = null;
-  private nearbyArtifact: ArtifactVisual | null = null;
-  private nearbyTech: TechStationVisual | null = null;
 
   private activeNode: DiscoveryNodeDef | null = null;
-  private activeChar: CharacterDef | null = null;
+  private activeCharacter: CharacterDef | null = null;
   private activeLectern: LibraryLecternDef | null = null;
   private activeArtifact: ArtifactDef | null = null;
   private activeTech: TechStationDef | null = null;
-
-  private nearArchway = false;
-  private nearCampfire = false;
-  private nearTimeMachine = false;
-  private nearTimeGuest = false;
-  private sittingAtFire = false;
-  private finaleActive = false;
-  private finaleIntensity = 0;
-
   private activeTimeGuest: TimeTravelGuestDef | null = null;
   private summonedGuest: TimeTravelGuestDef | null = null;
-  private eraTintColor = new THREE.Color(0xffffff);
-  private strideAccum = 0;
 
+  private nearbyNode: DiscoveryNodeDef | null = null;
+  private nearbyCharacter: CharacterDef | null = null;
+  private nearbyLectern: LibraryLecternDef | null = null;
+  private nearbyArtifact: ArtifactDef | null = null;
+  private nearbyTech: TechStationDef | null = null;
+  private nearTimeMachine = false;
+  private nearTimeGuest = false;
+  private nearArchway = false;
+  private nearCampfire = false;
+
+  private sittingAtFire = false;
+  private uiOverlayOpen = false;
+  private transitioning = false;
+  private transitionTimer = 0;
+  private pendingRealm: RealmLayer | null = null;
+  private veilFlash = 0;
+  private finaleActive = false;
+  private activeProfileId: string | undefined = undefined;
+
+  // True 3D World Player State (meters, Y = up relative to floorY)
+  private playerX = 0;
+  private playerZ = 11.4;
+  private playerYaw = 0; // 0 = North (-Z)
+  private camYaw = 0;
+  private camPitch = 0.08;
+  private camDistanceScale = 1.0;
+  private playerFacing: 1 | -1 = 1;
+  private walkPhase = 0;
+  private speedRatio = 0;
+  private jumpHeight = 0;
+  private jumpVel = 0;
+  private wolfX = -1.6;
+  private wolfZ = 12.2;
+  private footstepAccum = 0;
+
+  // Walk-to-target in 3D ground coordinates + drag-look state
+  private targetXZ: { x: number; z: number; pulse: number } | null = null;
+  private pendingClickAction: (() => void) | null = null;
+  private pointerDrag = { active: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 };
+  private hoverLabel: { text: string; sub: string; x: number; y: number } | null = null;
+  private mousePos = { x: -100, y: -100 };
+
+  // Current frame camera & landmarks
+  private currentCam: Camera3D;
+  private campfirePos: [number, number] = [-13.6, 4.4];
+  private timeMachinePos: [number, number] = [9.4, -5.6];
+  private archwayPos: [number, number] = [0, ARCHWAY_Z];
+
+  // Input
   private keys = new Set<string>();
-  private joystick = { x: 0, y: 0 };
+  private joyX = 0;
+  private joyY = 0;
   private touchSprint = false;
-  private isDragging = false;
-  private pointerLocked = false;
-  private uiBlockingPointer = false;
-  private dragMoved = 0;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
-  private lastEmitTime = 0;
+  private gamepadConnected = false;
 
-  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
-    this.container = container;
+  // Appearance
+  private appearance: CharacterAppearance = PRESET_CHARACTER_PROFILES[0].appearance;
+
+  // Placed 3D world entities & architecture for current realm
+  private placedChars: PlacedItem3D<CharacterDef>[] = [];
+  private placedLecterns: PlacedItem3D<LibraryLecternDef>[] = [];
+  private placedArtifacts: PlacedItem3D<ArtifactDef>[] = [];
+  private placedTech: PlacedItem3D<TechStationDef>[] = [];
+  private placedNodes: PlacedItem3D<DiscoveryNodeDef>[] = [];
+  private worldProps: WorldProp3D[] = [];
+
+  // Living world VFX
+  private motes: AmbientMote3D[] = [];
+  private bursts: BurstParticle[] = [];
+  private birds: SoaringBird[] = [];
+  private airships: AirshipSprite[] = [];
+  private pulses: PulseWave3D[] = [];
+
+  private lastEmitTime = 0;
+  private lastNearKey = '';
+
+  constructor(mount: HTMLElement, callbacks: EngineCallbacks) {
+    this.mount = mount;
     this.callbacks = callbacks;
 
-    this.isSoftwareGl =
-      typeof navigator !== 'undefined' &&
-      (Boolean(navigator.webdriver) || /HeadlessChrome|PhantomJS/i.test(navigator.userAgent));
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'w-full h-full block cursor-pointer select-none';
+    this.canvas.style.touchAction = 'none';
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize 2D canvas context');
+    }
+    this.ctx = ctx;
+    this.mount.innerHTML = '';
+    this.mount.appendChild(this.canvas);
 
-    const ok = this.initScene();
-    if (!ok) {
-      this.callbacks.onWebGLFallback?.();
-      return;
+    this.currentCam = buildCamera3D(0, 2.5, 16, 0, 0.08, 1280, 720, 64);
+
+    for (const s of TECH_STATIONS) {
+      this.techFrequencies[s.id] = s.defaultHz;
+      this.techPowerLevels[s.id] = 0.55;
     }
 
-    this.attachEvents();
+    this.handleResize();
+    this.rebuildRealmLayout(this.realm);
+    this.bindEvents();
     this.emitState(true);
+    this.preloadArtwork();
+
     this.lastTime = performance.now();
-    this.tick();
+    this.rafId = requestAnimationFrame(this.loop);
   }
 
-  private createSafeRenderer(preferFast: boolean): THREE.WebGLRenderer | null {
-    const attempts: Array<{ antialias: boolean; powerPreference: WebGLPowerPreference }> = preferFast
-      ? [
-          { antialias: true, powerPreference: 'high-performance' },
-          { antialias: false, powerPreference: 'default' },
-        ]
-      : [{ antialias: false, powerPreference: 'default' }];
+  private preloadArtwork(): void {
+    const uniqueUrls = Array.from(new Set(Object.values(REALM_ART).map((r) => r.imageSrc)));
+    const total = uniqueUrls.length + 6;
+    let loaded = 0;
+    let spritesDone = 0;
+    this.callbacks.onLoadProgress?.(10, 'Preparing open worlds & lifelike explorers…');
 
-    for (const opts of attempts) {
-      const canvas = document.createElement('canvas');
-      const ctxAttrs: WebGLContextAttributes = {
-        alpha: false,
-        antialias: opts.antialias,
-        depth: true,
-        stencil: false,
-        powerPreference: opts.powerPreference,
-        preserveDrawingBuffer: false,
-        failIfMajorPerformanceCaveat: false,
+    const bumpProgress = (label: string) => {
+      const done = loaded + spritesDone;
+      const pct = Math.min(100, Math.round(10 + (done / total) * 90));
+      this.callbacks.onLoadProgress?.(pct, done >= total ? 'Sanctuary ready' : label);
+    };
+
+    const stageLabels = [
+      'Sculpting the Surface Sanctuary…',
+      'Illuminating the Subterranean Vault…',
+      'Raising the Citadel of Atlantis…',
+      'Charting Beyond the Ice Wall…',
+      'Awakening the Ancient Wonders…',
+      'Kindling the Sacred Mountain Peaks…',
+    ];
+
+    uniqueUrls.forEach((url, idx) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (this.disposed) return;
+        this.images[url] = img;
+        loaded += 1;
+        bumpProgress(stageLabels[idx % stageLabels.length]);
       };
-      const rawCtx =
-        (canvas.getContext('webgl2', ctxAttrs) as WebGL2RenderingContext | null) ||
-        (canvas.getContext('webgl', ctxAttrs) as WebGLRenderingContext | null);
-      if (!rawCtx || rawCtx.isContextLost()) {
-        continue;
+      img.onerror = () => {
+        if (this.disposed) return;
+        loaded += 1;
+        bumpProgress('Continuing…');
+      };
+      img.src = url;
+    });
+
+    preloadCharacterSprites((done) => {
+      if (this.disposed) return;
+      spritesDone = done;
+      bumpProgress('Preparing lifelike explorers & companions…');
+    });
+
+    window.setTimeout(() => {
+      if (!this.disposed) {
+        this.callbacks.onLoadProgress?.(100, 'Sanctuary ready');
       }
-      try {
-        return new THREE.WebGLRenderer({
-          canvas,
-          context: rawCtx,
-          antialias: opts.antialias,
-          alpha: false,
-          powerPreference: opts.powerPreference,
-          failIfMajorPerformanceCaveat: false,
-        });
-      } catch {
-        // Try next safer WebGL configuration without crashing
-      }
-    }
-    return null;
+    }, 4500);
   }
 
-  private detectSoftwareContext(renderer: THREE.WebGLRenderer): boolean {
-    try {
-      const gl = renderer.getContext();
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param) || '');
-      const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
-      return (
-        /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa|ANGLE.*SwiftShader|VirtualBox|VMware/i.test(gpu) ||
-        maxTex < 4096
+  private rebuildRealmLayout(realm: RealmLayer): void {
+    const art = REALM_ART[realm];
+    const meta = REALM_META[realm];
+    const rMax = Math.max(8, meta.maxRadius - 2.2);
+
+    const clampWorldPos = (wx: number, wz: number): [number, number] => {
+      const len = Math.hypot(wx, wz);
+      if (len > rMax) {
+        const s = rMax / len;
+        return [wx * s, wz * s];
+      }
+      return [wx, wz];
+    };
+
+    const chars = CHARACTERS.filter((c) => c.realm === realm);
+    const lecterns = LIBRARY_LECTERNS.filter((l) => l.realm === realm);
+    const artifacts = ARTIFACTS.filter((a) => a.realm === realm);
+    const tech = TECH_STATIONS.filter((t) => t.realm === realm);
+    const nodes = DISCOVERY_NODES.filter((n) => n.realm === realm);
+
+    this.placedChars = chars.map((def, i) => {
+      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
+      return { def, x, y: 0, z, phase: i * 1.13 + 0.4 };
+    });
+    this.placedLecterns = lecterns.map((def, i) => {
+      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
+      return { def, x, y: 0, z, phase: i * 0.91 + 0.2 };
+    });
+    this.placedArtifacts = artifacts.map((def, i) => {
+      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
+      return { def, x, y: 0, z, phase: i * 1.27 + 0.5 };
+    });
+    this.placedTech = tech.map((def, i) => {
+      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
+      return { def, x, y: 0, z, phase: i * 0.83 + 0.3 };
+    });
+    this.placedNodes = nodes.map((def, i) => {
+      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
+      return { def, x, y: 0, z, phase: i * 1.07 + 0.6 };
+    });
+
+    // Realm-authentic Campfire, Chronos Time Gate & Veil Archway landmarks
+    if (realm === 'surface') {
+      this.campfirePos = [CAMPFIRE_POS[0], CAMPFIRE_POS[2]];
+      this.timeMachinePos = [TIME_MACHINE_POS[0], TIME_MACHINE_POS[2]];
+      this.archwayPos = [0, ARCHWAY_Z];
+    } else if (realm === 'hidden') {
+      this.campfirePos = [-4.4, 5.2];
+      this.timeMachinePos = [7.6, -2.2];
+      this.archwayPos = [0, -11.5];
+    } else {
+      this.campfirePos = [-10.2, 6.4];
+      this.timeMachinePos = [10.4, -5.8];
+      this.archwayPos = [0, -20.5];
+    }
+
+    this.worldProps = buildRealmProps3D(realm);
+
+    // Living sky life (birds & airships pan along 360° skybox)
+    this.birds = art.showBirds
+      ? Array.from({ length: art.birdCount }, () => ({
+          u: Math.random(),
+          v: 0.08 + Math.random() * 0.25,
+          speed: 0.014 + Math.random() * 0.018,
+          wingPhase: Math.random() * Math.PI * 2,
+          size: 4.2 + Math.random() * 4.2,
+          dir: Math.random() > 0.25 ? 1 : -1,
+        }))
+      : [];
+
+    this.airships = art.showAirship
+      ? Array.from({ length: art.airshipCount || 1 }, (_, i) => ({
+          u: i === 0 ? 0.14 : 0.66,
+          v: i === 0 ? 0.16 : 0.22,
+          speed: i === 0 ? 0.005 : -0.004,
+          scale: i === 0 ? 1.0 : 0.75,
+          bobPhase: i * 2.1,
+        }))
+      : [];
+
+    // True 3D ambient motes floating through the open plaza around the player
+    const spread = Math.min(34, rMax * 0.9);
+    this.motes = Array.from({ length: art.particleCount + 12 }, (_, i) => ({
+      x: (Math.random() - 0.5) * spread * 2,
+      y: 0.4 + Math.random() * 5.2,
+      z: (Math.random() - 0.5) * spread * 2,
+      vx: (Math.random() - 0.5) * 0.55 + (art.ambientTone === 'sakura' ? 0.45 : 0),
+      vy: art.ambientTone === 'sakura' ? -(0.35 + Math.random() * 0.35) : 0.22 + Math.random() * 0.45,
+      vz: (Math.random() - 0.5) * 0.55,
+      r: 1.5 + Math.random() * 2.6,
+      phase: Math.random() * Math.PI * 2,
+      secondary: i % 3 === 0,
+    }));
+
+    this.bursts = [];
+    this.pulses = [];
+  }
+
+  private resetPlayerToSpawn(realm: RealmLayer): void {
+    const meta = REALM_META[realm];
+    this.playerX = meta.spawnPos[0];
+    this.playerZ = meta.spawnPos[2];
+    this.playerYaw = meta.spawnYaw || 0;
+    this.camYaw = this.playerYaw;
+    this.camPitch = this.cameraMode === 'overview' ? 0.32 : this.cameraMode === 'cinematic' ? 0.11 : 0.02;
+    this.wolfX = this.playerX - 1.5;
+    this.wolfZ = this.playerZ + 0.9;
+    this.targetXZ = null;
+    this.pendingClickAction = null;
+    this.sittingAtFire = false;
+  }
+
+  private computeActiveCamera(): Camera3D {
+    const eyeHeight = this.sittingAtFire ? 1.05 : 1.76;
+    const stepBob =
+      this.cameraMode === 'first-person' && this.speedRatio > 0.1 && this.jumpHeight === 0
+        ? Math.sin(this.walkPhase) * 0.045 * this.speedRatio
+        : 0;
+
+    if (this.cameraMode === 'first-person') {
+      return buildCamera3D(
+        this.playerX,
+        eyeHeight + this.jumpHeight + stepBob,
+        this.playerZ,
+        this.camYaw,
+        this.camPitch,
+        this.viewW,
+        this.viewH,
+        66
       );
-    } catch {
-      return true;
     }
+
+    const baseDist = (this.cameraMode === 'overview' ? 11.2 : 5.4) * this.camDistanceScale;
+    const baseHeight = (this.cameraMode === 'overview' ? 5.8 : 2.35) * this.camDistanceScale;
+
+    // Position camera behind player opposite camYaw forward vector
+    const fx0 = Math.sin(this.camYaw);
+    const fz0 = -Math.cos(this.camYaw);
+    const camX = this.playerX - fx0 * baseDist;
+    const camZ = this.playerZ - fz0 * baseDist;
+    const camY = Math.max(0.85, baseHeight + this.jumpHeight * 0.45 - Math.sin(this.camPitch) * 0.8);
+
+    return buildCamera3D(
+      camX,
+      camY,
+      camZ,
+      this.camYaw,
+      clamp(this.camPitch, -0.35, 0.56),
+      this.viewW,
+      this.viewH,
+      62
+    );
   }
 
-  private initScene(): boolean {
-    try {
-      const width = this.container.clientWidth || window.innerWidth;
-      const height = this.container.clientHeight || window.innerHeight;
+  private bindEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('gamepadconnected', this.handleGamepadConnect);
+    window.addEventListener('gamepaddisconnected', this.handleGamepadDisconnect);
 
-      this.callbacks.onLoadProgress?.(12, 'Initializing physically based renderer');
-      const createdRenderer = this.createSafeRenderer(!this.isSoftwareGl);
-      if (!createdRenderer) {
-        console.warn('[SanctuaryEngine] WebGL context unavailable; switching to fallback view.');
-        return false;
-      }
-      this.renderer = createdRenderer;
-      if (!this.isSoftwareGl) {
-        this.isSoftwareGl = this.detectSoftwareContext(this.renderer);
-      }
-
-      // Suppress spurious gl.validateProgram false positives (error 1282) in WebGL
-      this.renderer.debug.checkShaderErrors = false;
-      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.08;
-      // Full crisp retina clarity up to DPR 2.0 (1.0 on software GL to prevent context loss)
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
-      this.renderer.setSize(width, height);
-      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.container.appendChild(this.renderer.domElement);
-
-      this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
-      this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
-
-      this.scene = new THREE.Scene();
-      this.scene.background = SURFACE_SKY_BG.clone();
-      // Zero atmospheric fog/haze anywhere in the world for a crystal-clear view
-      this.scene.fog = null;
-
-      this.camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 420);
-      this.camera.position.set(0, 4.0, 15.8);
-      this.camera.lookAt(0, 2.2, -6);
-
-      this.callbacks.onLoadProgress?.(28, 'Baking studio environment lighting');
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      try {
-        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-        this.scene.environmentIntensity = 0.94;
-      } catch {
-        this.scene.environment = null;
-      } finally {
-        pmrem.dispose();
-      }
-
-      this.callbacks.onLoadProgress?.(46, 'Synthesizing high-resolution stone, flora & sky maps');
-      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-      this.textures = generateProceduralTextures(maxAniso);
-
-      this.skyDome = createSkyDome(this.textures.skyPanoramaMap);
-      this.scene.add(this.skyDome);
-
-      const cloudLayer = createDriftingClouds();
-      this.cloudGroup = cloudLayer.group;
-      this.driftingClouds = cloudLayer.clouds;
-      this.scene.add(this.cloudGroup);
-
-      this.hemiLight = new THREE.HemisphereLight(0xb8d5f5, 0x5d4935, 0.84);
-      this.scene.add(this.hemiLight);
-
-      // Expanded golden-hour shadow frustum capped at 2048 to stay fast and prevent GPU context loss
-      const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(2048, this.renderer.capabilities.maxTextureSize || 2048);
-      this.sunLight = new THREE.DirectionalLight(0xffe4bd, 3.35);
-      this.sunLight.position.set(38, 28, -32);
-      this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.width = maxShadowSize;
-      this.sunLight.shadow.mapSize.height = maxShadowSize;
-      this.sunLight.shadow.camera.near = 4;
-      this.sunLight.shadow.camera.far = 152;
-      this.sunLight.shadow.camera.left = -56;
-      this.sunLight.shadow.camera.right = 56;
-      this.sunLight.shadow.camera.top = 56;
-      this.sunLight.shadow.camera.bottom = -56;
-      this.sunLight.shadow.bias = -0.00012;
-      this.sunLight.shadow.normalBias = 0.018;
-      this.sunLight.shadow.radius = 1.55;
-      this.scene.add(this.sunLight);
-
-      this.rimLight = new THREE.DirectionalLight(0xc6ddff, 1.02);
-      this.rimLight.position.set(-24, 18, 28);
-      this.scene.add(this.rimLight);
-
-      const hCyan1 = new THREE.PointLight(0x5adbe6, 26, 38, 1.45);
-      hCyan1.position.set(-10, HIDDEN_Y + 6.5, 4);
-      const hCyan2 = new THREE.PointLight(0x58d4e8, 22, 34, 1.45);
-      hCyan2.position.set(11, HIDDEN_Y + 5.8, -4);
-      const hAmber = new THREE.PointLight(0xf5c46b, 32, 38, 1.4);
-      hAmber.position.set(0, HIDDEN_Y + 8.5, 0);
-      const hViolet = new THREE.PointLight(0xb094f2, 24, 34, 1.45);
-      hViolet.position.set(0, HIDDEN_Y + 7.2, -13);
-      const hFill = new THREE.PointLight(0x88b4e8, 20, 44, 1.2);
-      hFill.position.set(0, HIDDEN_Y + 14.5, 2);
-
-      this.hiddenLights = [hCyan1, hCyan2, hAmber, hViolet, hFill];
-      this.hiddenLights.forEach((l) => this.scene.add(l));
-
-      this.callbacks.onLoadProgress?.(68, 'Constructing eight interconnected realms');
-      this.world = buildDualWorld(this.textures, this.isSoftwareGl);
-
-      for (const ts of this.world.techStations) {
-        this.techFrequencies[ts.def.id] = ts.activeHz;
-        this.techPowerLevels[ts.def.id] = ts.powerLevel;
-      }
-      this.callbacks.onLoadProgress?.(86, 'Calibrating cinematic shaders & acoustics');
-
-      this.scene.add(this.world.surfaceGroup);
-      this.scene.add(this.world.passageGroup);
-      this.scene.add(this.world.hiddenGroup);
-      this.scene.add(this.world.beyondIceGroup);
-      this.scene.add(this.world.atlantisGroup);
-      this.scene.add(this.world.tartariaGroup);
-      this.scene.add(this.world.lemuriaGroup);
-      this.scene.add(this.world.shaolinGroup);
-      this.scene.add(this.world.antiquityGroup);
-      this.syncRealmVisibility();
-
-      // Mount customizable 3D player avatar directly into the live world
-      this.playerAvatar = buildPlayerAvatar(PRESET_CHARACTER_PROFILES[0].appearance);
-      this.playerAvatar.group.position.set(0, SURFACE_Y, 10.6);
-      this.scene.add(this.playerAvatar.group);
-
-      this.pulseRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.84, 1.0, 72).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({
-          color: 0x74e8f0,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      this.pulseRing.visible = false;
-      this.pulseRing.renderOrder = 5;
-      this.scene.add(this.pulseRing);
-
-      this.pulseDome = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        new THREE.MeshBasicMaterial({
-          color: 0xf7d688,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      this.pulseDome.visible = false;
-      this.pulseDome.renderOrder = 5;
-      this.scene.add(this.pulseDome);
-
-      _raycaster.layers.set(1);
-
-      for (let i = 0; i < 48; i++) {
-        const sp = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: this.textures.glowSprite,
-            color: 0xffffff,
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          })
-        );
-        sp.visible = false;
-        this.scene.add(sp);
-        this.burstPool.push({ mesh: sp, vel: new THREE.Vector3(), life: 0, maxLife: 1 });
-      }
-
-      if (!this.isSoftwareGl) {
-        try {
-          const dpr = this.renderer.getPixelRatio();
-          const rt = new THREE.WebGLRenderTarget(
-            Math.max(1, Math.floor(width * dpr)),
-            Math.max(1, Math.floor(height * dpr)),
-            { type: THREE.HalfFloatType }
-          );
-          this.composer = new EffectComposer(this.renderer, rt);
-          this.composer.addPass(new RenderPass(this.scene, this.camera));
-          // Keep bloom disabled by default so the world stays crisp and completely free of haze
-          this.bloomPass = new UnrealBloomPass(
-            new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-            0.0,
-            0.22,
-            1.0
-          );
-          this.bloomPass.enabled = false;
-          this.composer.addPass(this.bloomPass);
-          const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
-          this.composer.addPass(gradePass);
-          this.composer.addPass(new OutputPass());
-        } catch {
-          this.composer = null;
-        }
-      }
-
-      this.callbacks.onLoadProgress?.(100, 'Sanctuary ready');
-      return true;
-    } catch (err) {
-      console.error('[SanctuaryEngine] Failed to initialize 3D scene:', err);
-      return false;
-    }
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: true });
   }
 
-  private handleContextLost = (e: Event) => {
-    e.preventDefault();
-    cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
+  private handleResize = (): void => {
+    const rect = this.mount.getBoundingClientRect();
+    this.viewW = Math.max(1, Math.round(rect.width || window.innerWidth));
+    this.viewH = Math.max(1, Math.round(rect.height || window.innerHeight));
+    const maxDpr = this.quality === 'low' ? 1 : this.quality === 'medium' ? 1.5 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.canvas.width = Math.max(1, Math.floor(this.viewW * this.dpr));
+    this.canvas.height = Math.max(1, Math.floor(this.viewH * this.dpr));
+    this.canvas.style.width = `${this.viewW}px`;
+    this.canvas.style.height = `${this.viewH}px`;
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   };
 
-  private handleContextRestored = () => {
-    this.lastTime = performance.now();
-    this.tick();
-  };
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (this.uiOverlayOpen && e.code !== 'Escape') return;
 
-  private attachEvents(): void {
-    window.addEventListener('resize', this.onResize);
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('blur', this.onWindowBlur);
-    window.addEventListener('gamepadconnected', this.onGamepadConnected);
-    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
-    document.addEventListener('pointerlockchange', this.onPointerLockChange);
-    document.addEventListener('pointerlockerror', this.onPointerLockError);
+    this.keys.add(e.code);
 
-    const dom = this.renderer.domElement;
-    dom.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
-  }
-
-  private onResize = () => {
-    if (this.disposed) return;
-    const width = this.container.clientWidth || window.innerWidth;
-    const height = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
-    try {
-      if (this.composer) this.composer.setSize(width, height);
-      if (this.bloomPass) {
-        this.bloomPass.resolution.set(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)));
+    if (this.mode === 'playing' && !this.hasActiveOverlay()) {
+      if (e.code === 'KeyF') {
+        e.preventDefault();
+        this.jump();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        this.emitAetherPulse();
+      } else if (e.code === 'KeyE' || e.code === 'Enter') {
+        this.interactNearby();
       }
-    } catch {
-      // Ignore resize errors if context was reset
+    }
+    if (e.code === 'Escape' && this.hasActiveOverlay()) {
+      this.closeOverlay();
     }
   };
 
-  private onWindowBlur = () => {
-    this.keys.clear();
-    this.isDragging = false;
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
   };
 
-  private onGamepadConnected = () => {
+  private handleGamepadConnect = (): void => {
     this.gamepadConnected = true;
     this.emitState(true);
   };
 
-  private onGamepadDisconnected = () => {
+  private handleGamepadDisconnect = (): void => {
     this.gamepadConnected = false;
-    this.prevGamepadButtons = [];
     this.emitState(true);
   };
 
-  private onPointerLockChange = () => {
-    this.pointerLocked = document.pointerLockElement === this.renderer?.domElement;
-    this.emitState(true);
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
+    this.audio.init();
+    this.audio.resume();
+    this.pointerDrag = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+    };
   };
 
-  private onPointerLockError = () => {
-    this.pointerLocked = false;
-  };
+  private handlePointerMove = (e: PointerEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    this.mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 
-  public releasePointerLock(): void {
-    try {
-      if (document.pointerLockElement) {
-        document.exitPointerLock();
-      }
-    } catch {
-      // Ignore in restricted iframe
+    if (!this.pointerDrag.active) return;
+    const dx = e.clientX - this.pointerDrag.lastX;
+    const dy = e.clientY - this.pointerDrag.lastY;
+    const totalMove = Math.hypot(e.clientX - this.pointerDrag.startX, e.clientY - this.pointerDrag.startY);
+
+    if (totalMove > 7) {
+      this.pointerDrag.moved = true;
+      const sens = (this.lookSensitivity || 1) * 0.0046;
+      // Seamless 360° horizontal orbit & vertical tilt
+      this.camYaw = wrapAngle(this.camYaw + dx * sens);
+      const ySign = this.invertY ? -1 : 1;
+      this.camPitch = clamp(this.camPitch + dy * sens * 0.72 * ySign, -0.34, 0.52);
     }
+
+    this.pointerDrag.lastX = e.clientX;
+    this.pointerDrag.lastY = e.clientY;
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (!this.pointerDrag.active) return;
+    const wasTap = !this.pointerDrag.moved;
+    this.pointerDrag.active = false;
+    if (!wasTap || this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    // 1. Check if player clicked on a 3D interactive figure/object/landmark
+    const hit = this.pickInteractiveAt(sx, sy);
+    if (hit) {
+      this.targetXZ = { x: hit.x, z: hit.z, pulse: 0 };
+      this.pendingClickAction = hit.action;
+      if (distXZ(this.playerX, this.playerZ, hit.x, hit.z) < 4.4) {
+        this.pendingClickAction = null;
+        this.targetXZ = null;
+        hit.action();
+      }
+      return;
+    }
+
+    // 2. Cast exact 3D ground ray at cursor/tap and walk there across the 3D terrain!
+    const groundPt = screenToWorldGround(this.currentCam, sx, sy);
+    if (groundPt) {
+      const rMax = Math.max(8, REALM_META[this.realm].maxRadius - 2.0);
+      const dist = Math.hypot(groundPt.x, groundPt.z);
+      const gx = dist > rMax ? (groundPt.x / dist) * rMax : groundPt.x;
+      const gz = dist > rMax ? (groundPt.z / dist) * rMax : groundPt.z;
+      this.targetXZ = { x: gx, z: gz, pulse: 1.0 };
+      this.pendingClickAction = null;
+      if (this.sittingAtFire) this.standFromCampfire();
+    }
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    if (this.mode !== 'playing' || this.uiOverlayOpen) return;
+    this.camDistanceScale = clamp(this.camDistanceScale + e.deltaY * 0.0008, 0.72, 1.85);
+  };
+
+  private pickInteractiveAt(sx: number, sy: number): { x: number; z: number; action: () => void } | null {
+    const cam = this.currentCam;
+
+    // Check closest matching item on screen (characters first)
+    for (const pc of this.placedChars) {
+      const pr = projectPoint3D(cam, pc.x, 0.9, pc.z);
+      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(30, pr.scale * 0.65)) {
+        return { x: pc.x, z: pc.z, action: () => this.activateCharacter(pc.def) };
+      }
+    }
+
+    if (this.summonedGuest) {
+      const gx = this.timeMachinePos[0] - 2.0;
+      const gz = this.timeMachinePos[1] + 1.0;
+      const pr = projectPoint3D(cam, gx, 0.9, gz);
+      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(30, pr.scale * 0.65)) {
+        return {
+          x: gx,
+          z: gz,
+          action: () => {
+            this.activeTimeGuest = this.summonedGuest;
+            this.audio.playCharacterGreeting(528);
+            this.emitState(true);
+          },
+        };
+      }
+    }
+
+    for (const st of this.placedTech) {
+      const pr = projectPoint3D(cam, st.x, 1.2, st.z);
+      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(26, pr.scale * 0.75)) {
+        return {
+          x: st.x,
+          z: st.z,
+          action: () => {
+            this.discoveredTechIds.add(st.def.id);
+            this.activeTech = st.def;
+            this.audio.playTechActivate(this.techFrequencies[st.def.id] ?? st.def.defaultHz, 0.85);
+            this.emitState(true);
+          },
+        };
+      }
+    }
+
+    for (const l of this.placedLecterns) {
+      const pr = projectPoint3D(cam, l.x, 0.85, l.z);
+      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(24, pr.scale * 0.65)) {
+        return {
+          x: l.x,
+          z: l.z,
+          action: () => {
+            this.activeLectern = l.def;
+            this.audio.playBookOpen();
+            this.emitState(true);
+          },
+        };
+      }
+    }
+
+    for (const a of this.placedArtifacts) {
+      const pr = projectPoint3D(cam, a.x, 0.9, a.z);
+      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(24, pr.scale * 0.65)) {
+        return {
+          x: a.x,
+          z: a.z,
+          action: () => {
+            this.artifactIds.add(a.def.id);
+            this.activeArtifact = a.def;
+            this.audio.playDiscoveryChime(a.def.frequencyHz, [1, 1.25, 1.5]);
+            this.spawnBurst(pr.sx, pr.sy, a.def.accentHex, 24);
+            this.emitState(true);
+          },
+        };
+      }
+    }
+
+    for (const n of this.placedNodes) {
+      const pr = projectPoint3D(cam, n.x, 1.1, n.z);
+      if (pr && pr.cz < 64 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(26, pr.scale * 0.72)) {
+        return {
+          x: n.x,
+          z: n.z,
+          action: () => {
+            this.discoveredIds.add(n.def.id);
+            this.activeNode = n.def;
+            this.audio.playDiscoveryChime(n.def.frequencyHz, n.def.chordRatios);
+            this.spawnBurst(pr.sx, pr.sy, n.def.accentHex, 24);
+            this.checkFinale();
+            this.emitState(true);
+          },
+        };
+      }
+    }
+
+    const firePr = projectPoint3D(cam, this.campfirePos[0], 0.5, this.campfirePos[1]);
+    if (firePr && firePr.cz < 48 && Math.hypot(sx - firePr.sx, sy - firePr.sy) < Math.max(28, firePr.scale * 0.95)) {
+      return { x: this.campfirePos[0], z: this.campfirePos[1], action: () => this.sitAtCampfire() };
+    }
+
+    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 1.6, this.timeMachinePos[1]);
+    if (tmPr && tmPr.cz < 55 && Math.hypot(sx - tmPr.sx, sy - tmPr.sy) < Math.max(32, tmPr.scale * 1.15)) {
+      return {
+        x: this.timeMachinePos[0],
+        z: this.timeMachinePos[1],
+        action: () => {
+          this.audio.playTimeJump();
+          this.callbacks.onTimeMachineOpen?.();
+        },
+      };
+    }
+
+    const archPr = projectPoint3D(cam, this.archwayPos[0], 2.5, this.archwayPos[1]);
+    if (archPr && archPr.cz < 55 && Math.hypot(sx - archPr.sx, sy - archPr.sy) < Math.max(38, archPr.scale * 1.65)) {
+      return {
+        x: this.archwayPos[0],
+        z: this.archwayPos[1],
+        action: () => {
+          const nextRealm: RealmLayer = this.realm === 'surface' ? 'hidden' : 'surface';
+          this.travelToRealm(nextRealm);
+        },
+      };
+    }
+
+    return null;
   }
 
-  public setUiOverlayOpen(open: boolean): void {
-    this.uiBlockingPointer = open;
-    if (open) this.releasePointerLock();
-  }
-
-  private hasActiveCard(): boolean {
+  private hasActiveOverlay(): boolean {
     return Boolean(
       this.activeNode ||
-        this.activeChar ||
-        this.activeLectern ||
-        this.activeArtifact ||
-        this.activeTech ||
-        this.activeTimeGuest
+      this.activeCharacter ||
+      this.activeLectern ||
+      this.activeArtifact ||
+      this.activeTech ||
+      this.activeTimeGuest
     );
   }
 
-  private onKeyDown = (e: KeyboardEvent) => {
-    const tag = (document.activeElement?.tagName || '').toUpperCase();
-    if (tag === 'INPUT' || tag === 'TEXTAREA') {
-      if (e.code === 'Escape') {
-        (document.activeElement as HTMLElement).blur();
+  private activateCharacter(charDef: CharacterDef): void {
+    this.metIds.add(charDef.id);
+    this.activeCharacter = charDef;
+    this.audio.playCharacterGreeting(charDef.greetingHz);
+    const placed = this.placedChars.find((c) => c.def.id === charDef.id);
+    if (placed) {
+      const pr = projectPoint3D(this.currentCam, placed.x, 1.3, placed.z);
+      if (pr) this.spawnBurst(pr.sx, pr.sy, charDef.accentHex, 20);
+    }
+    this.checkFinale();
+    this.emitState(true);
+  }
+
+  private checkFinale(): void {
+    if (this.discoveredIds.size >= DISCOVERY_NODES.length && this.metIds.size >= Math.min(8, CHARACTERS.length)) {
+      if (!this.finaleActive) {
+        this.finaleActive = true;
+        this.audio.playFinaleHarmony();
       }
-      return;
     }
+  }
 
-    const code = e.code;
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
-      if (this.mode === 'playing') e.preventDefault();
+  private spawnBurst(x: number, y: number, color: string, count: number): void {
+    const rgb = hexToRgbStr(color);
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = 48 + Math.random() * 145;
+      this.bursts.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 35,
+        life: 0,
+        maxLife: 0.75 + Math.random() * 0.55,
+        r: 2.2 + Math.random() * 3.8,
+        color: rgb,
+      });
     }
+  }
 
-    if (this.mode === 'title' && (code === 'Enter' || code === 'Space')) {
-      this.startExperience();
-      return;
-    }
+  private emitState(force: boolean): void {
+    const now = performance.now();
+    if (!force && now - this.lastEmitTime < 65) return;
+    this.lastEmitTime = now;
 
-    if (this.mode !== 'playing') return;
+    this.callbacks.onStateChange({
+      mode: this.mode,
+      realm: this.realm,
+      discoveredIds: Array.from(this.discoveredIds),
+      metIds: Array.from(this.metIds),
+      artifactIds: Array.from(this.artifactIds),
+      discoveredTechIds: Array.from(this.discoveredTechIds),
+      masteredTechIds: Array.from(this.masteredTechIds),
+      techFrequencies: { ...this.techFrequencies },
+      techPowerLevels: { ...this.techPowerLevels },
+      nearbyNode: this.nearbyNode,
+      nearbyCharacter: this.nearbyCharacter,
+      nearbyLectern: this.nearbyLectern,
+      nearbyArtifact: this.nearbyArtifact,
+      nearbyTech: this.nearbyTech,
+      activeNode: this.activeNode,
+      activeCharacter: this.activeCharacter,
+      activeLectern: this.activeLectern,
+      activeArtifact: this.activeArtifact,
+      activeTech: this.activeTech,
+      nearTimeMachine: this.nearTimeMachine,
+      nearTimeGuest: this.nearTimeGuest,
+      activeTimeGuest: this.activeTimeGuest,
+      summonedGuest: this.summonedGuest,
+      muted: this.audio.getMuted(),
+      musicFrequency: this.audio.getMusicFrequency(),
+      musicVolume: this.audio.getVolumes().music,
+      sfxVolume: this.audio.getVolumes().sfx,
+      transitioning: this.transitioning,
+      nearArchway: this.nearArchway,
+      nearCampfire: this.nearCampfire,
+      sittingAtFire: this.sittingAtFire,
+      pointerLocked: false,
+      gamepadConnected: this.gamepadConnected,
+      veilFlash: this.veilFlash,
+      finaleActive: this.finaleActive,
+      cameraMode: this.cameraMode,
+    });
+  }
 
-    if (code === 'Escape') {
-      if (this.hasActiveCard()) {
-        this.closeOverlay();
-      } else if (this.sittingAtFire) {
-        this.standFromCampfire();
+  private updateProximity(): void {
+    const maxD = 4.2;
+
+    let bestChar: CharacterDef | null = null;
+    let bestCharD = maxD;
+    for (const c of this.placedChars) {
+      const d = distXZ(this.playerX, this.playerZ, c.x, c.z);
+      if (d < bestCharD) {
+        bestCharD = d;
+        bestChar = c.def;
       }
-      return;
     }
 
-    if (code === 'Space') {
-      this.emitAetherPulse();
-      return;
+    let bestLectern: LibraryLecternDef | null = null;
+    let bestLecternD = maxD;
+    for (const l of this.placedLecterns) {
+      const d = distXZ(this.playerX, this.playerZ, l.x, l.z);
+      if (d < bestLecternD) {
+        bestLecternD = d;
+        bestLectern = l.def;
+      }
     }
 
-    if (code === 'KeyF') {
-      this.jump();
-      return;
+    let bestArtifact: ArtifactDef | null = null;
+    let bestArtifactD = maxD;
+    for (const a of this.placedArtifacts) {
+      const d = distXZ(this.playerX, this.playerZ, a.x, a.z);
+      if (d < bestArtifactD) {
+        bestArtifactD = d;
+        bestArtifact = a.def;
+      }
     }
 
-    if (code === 'KeyE') {
-      if (this.hasActiveCard()) {
-        this.closeOverlay();
+    let bestTech: TechStationDef | null = null;
+    let bestTechD = maxD + 0.6;
+    for (const t of this.placedTech) {
+      const d = distXZ(this.playerX, this.playerZ, t.x, t.z);
+      if (d < bestTechD) {
+        bestTechD = d;
+        bestTech = t.def;
+      }
+    }
+
+    let bestNode: DiscoveryNodeDef | null = null;
+    let bestNodeD = maxD + 0.8;
+    for (const n of this.placedNodes) {
+      const d = distXZ(this.playerX, this.playerZ, n.x, n.z);
+      if (d < bestNodeD) {
+        bestNodeD = d;
+        bestNode = n.def;
+      }
+    }
+
+    this.nearbyCharacter = bestChar;
+    this.nearbyLectern = bestLectern;
+    this.nearbyArtifact = bestArtifact;
+    this.nearbyTech = bestTech;
+    this.nearbyNode = bestNode;
+    this.nearCampfire = distXZ(this.playerX, this.playerZ, this.campfirePos[0], this.campfirePos[1]) < 4.4;
+    this.nearTimeMachine = distXZ(this.playerX, this.playerZ, this.timeMachinePos[0], this.timeMachinePos[1]) < 4.8;
+    this.nearArchway = distXZ(this.playerX, this.playerZ, this.archwayPos[0], this.archwayPos[1]) < 5.0;
+    this.nearTimeGuest = Boolean(
+      this.summonedGuest &&
+      distXZ(this.playerX, this.playerZ, this.timeMachinePos[0] - 2.0, this.timeMachinePos[1] + 1.0) < 4.4
+    );
+
+    const key = [
+      this.nearbyCharacter?.id || '',
+      this.nearbyLectern?.id || '',
+      this.nearbyArtifact?.id || '',
+      this.nearbyTech?.id || '',
+      this.nearbyNode?.id || '',
+      this.nearCampfire ? '1' : '0',
+      this.nearTimeMachine ? '1' : '0',
+      this.nearArchway ? '1' : '0',
+      this.nearTimeGuest ? '1' : '0',
+    ].join('|');
+
+    if (key !== this.lastNearKey) {
+      this.lastNearKey = key;
+      this.emitState(true);
+    }
+  }
+
+  private loop = (now: number): void => {
+    if (this.disposed) return;
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+    this.elapsed += dt;
+
+    this.update(dt);
+    this.render();
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private update(dt: number): void {
+    const meta = REALM_META[this.realm];
+
+    if (this.transitioning) {
+      this.transitionTimer += dt;
+      if (this.transitionTimer < 0.36) {
+        this.veilFlash = Math.min(1, this.transitionTimer / 0.36);
       } else {
-        this.interactNearby();
+        if (this.pendingRealm) {
+          const next = this.pendingRealm;
+          this.pendingRealm = null;
+          this.realm = next;
+          this.rebuildRealmLayout(next);
+          this.resetPlayerToSpawn(next);
+          this.audio.setRealm(next);
+          this.emitState(true);
+        }
+        this.veilFlash = Math.max(0, 1 - (this.transitionTimer - 0.36) / 0.5);
+        if (this.transitionTimer >= 0.88) {
+          this.transitioning = false;
+          this.veilFlash = 0;
+          this.emitState(true);
+        }
       }
+    } else if (this.veilFlash > 0) {
+      this.veilFlash = Math.max(0, this.veilFlash - dt * 1.8);
+    }
+
+    // Living sky objects
+    for (const b of this.birds) {
+      b.u += b.speed * b.dir * dt;
+      b.wingPhase += dt * (6.2 + b.speed * 110);
+      if (b.dir === 1 && b.u > 1.15) b.u = -0.15;
+      if (b.dir === -1 && b.u < -0.15) b.u = 1.15;
+    }
+    for (const s of this.airships) {
+      s.u += s.speed * dt;
+      if (s.speed > 0 && s.u > 1.18) s.u = -0.18;
+      if (s.speed < 0 && s.u < -0.18) s.u = 1.18;
+    }
+
+    // 3D ambient motes drifting across the plaza
+    const spread = Math.min(34, meta.maxRadius * 0.9);
+    for (const m of this.motes) {
+      m.x += (m.vx + Math.sin(this.elapsed * 0.9 + m.phase) * 0.25) * dt;
+      m.y += m.vy * dt;
+      m.z += (m.vz + Math.cos(this.elapsed * 0.8 + m.phase) * 0.25) * dt;
+      if (m.y > 6.2) m.y = 0.25;
+      if (m.y < 0.2) m.y = 5.6;
+      if (m.x > spread) m.x = -spread;
+      if (m.x < -spread) m.x = spread;
+      if (m.z > spread) m.z = -spread;
+      if (m.z < -spread) m.z = spread;
+    }
+
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const bp = this.bursts[i];
+      bp.life += dt;
+      bp.x += bp.vx * dt;
+      bp.y += bp.vy * dt;
+      bp.vy += 120 * dt;
+      if (bp.life >= bp.maxLife) this.bursts.splice(i, 1);
+    }
+
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const pw = this.pulses[i];
+      pw.radius += dt * 16.5;
+      pw.alpha = Math.max(0, 1 - pw.radius / pw.maxRadius);
+      if (pw.radius >= pw.maxRadius) this.pulses.splice(i, 1);
+    }
+
+    // Omnidirectional 360-Degree 3D Movement
+    if (this.mode === 'playing' && !this.uiOverlayOpen && !this.hasActiveOverlay()) {
+      let strafe = this.joyX;
+      let forward = -this.joyY; // joyY < 0 pushes forward on screen touch joystick
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
+
+      // Optional keyboard yaw turning with Q/Z or right stick on gamepad
+      if (this.keys.has('KeyQ')) this.camYaw = wrapAngle(this.camYaw - 1.9 * dt);
+      if (this.keys.has('KeyC')) this.camYaw = wrapAngle(this.camYaw + 1.9 * dt);
+
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      const pad = pads && pads[0];
+      if (pad) {
+        if (Math.abs(pad.axes[0]) > 0.16) strafe += pad.axes[0];
+        if (Math.abs(pad.axes[1]) > 0.16) forward -= pad.axes[1];
+        if (Math.abs(pad.axes[2]) > 0.16) {
+          this.camYaw = wrapAngle(this.camYaw + pad.axes[2] * 2.4 * this.lookSensitivity * dt);
+        }
+        if (Math.abs(pad.axes[3]) > 0.16) {
+          const ySign = this.invertY ? -1 : 1;
+          this.camPitch = clamp(this.camPitch + pad.axes[3] * 1.6 * ySign * dt, -0.34, 0.52);
+        }
+      }
+
+      const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const rMax = Math.max(8, meta.maxRadius - 2.0);
+      const inputLen = Math.hypot(strafe, forward);
+
+      if (inputLen > 0.08) {
+        this.targetXZ = null;
+        this.pendingClickAction = null;
+        if (this.sittingAtFire) this.standFromCampfire();
+
+        const nS = strafe / Math.max(1, inputLen);
+        const nF = forward / Math.max(1, inputLen);
+
+        // Camera forward (fx0, fz0) & camera right (rx, rz)
+        const fx0 = Math.sin(this.camYaw);
+        const fz0 = -Math.cos(this.camYaw);
+        const rx = Math.cos(this.camYaw);
+        const rz = Math.sin(this.camYaw);
+
+        const moveX = fx0 * nF + rx * nS;
+        const moveZ = fz0 * nF + rz * nS;
+        const speed = sprinting ? 13.5 : 7.6;
+
+        this.playerX += moveX * speed * dt;
+        this.playerZ += moveZ * speed * dt;
+        this.playerYaw = Math.atan2(moveX, -moveZ);
+        if (Math.abs(nS) > 0.14) this.playerFacing = nS >= 0 ? 1 : -1;
+        this.speedRatio = sprinting ? 1.0 : 0.68;
+      } else if (this.targetXZ) {
+        this.targetXZ.pulse = Math.max(0, this.targetXZ.pulse - dt * 1.6);
+        const dx = this.targetXZ.x - this.playerX;
+        const dz = this.targetXZ.z - this.playerZ;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.45) {
+          this.targetXZ = null;
+          this.speedRatio = 0;
+          if (this.pendingClickAction) {
+            const fn = this.pendingClickAction;
+            this.pendingClickAction = null;
+            fn();
+          }
+        } else {
+          const spd = 9.2;
+          const step = Math.min(d, spd * dt);
+          const dirX = dx / d;
+          const dirZ = dz / d;
+          this.playerX += dirX * step;
+          this.playerZ += dirZ * step;
+          this.playerYaw = Math.atan2(dirX, -dirZ);
+          const rightDot = dirX * Math.cos(this.camYaw) + dirZ * Math.sin(this.camYaw);
+          if (Math.abs(rightDot) > 0.12) this.playerFacing = rightDot >= 0 ? 1 : -1;
+          this.speedRatio = 0.78;
+        }
+      } else {
+        this.speedRatio = Math.max(0, this.speedRatio - dt * 5.2);
+      }
+
+      // Clamp player cleanly within circular world radius
+      const pDist = Math.hypot(this.playerX, this.playerZ);
+      if (pDist > rMax) {
+        this.playerX = (this.playerX / pDist) * rMax;
+        this.playerZ = (this.playerZ / pDist) * rMax;
+      }
+
+      // Footsteps & stride bob
+      if (this.speedRatio > 0.08 && this.jumpHeight === 0) {
+        this.walkPhase += dt * (6.8 + this.speedRatio * 5.4);
+        this.footstepAccum += dt * (this.speedRatio > 0.8 ? 3.2 : 2.1);
+        if (this.footstepAccum >= 1) {
+          this.footstepAccum = 0;
+          const mat = this.realm === 'beyondIce' ? 'ice' : pDist > 21 ? 'grass' : 'stone';
+          this.audio.playFootstep(mat, this.speedRatio > 0.8);
+        }
+      }
+
+      // Jump gravity
+      if (this.jumpHeight > 0 || this.jumpVel !== 0) {
+        this.jumpHeight += this.jumpVel * dt;
+        this.jumpVel -= 18.5 * dt;
+        if (this.jumpHeight <= 0) {
+          this.jumpHeight = 0;
+          this.jumpVel = 0;
+        }
+      }
+
+      this.updateProximity();
+    }
+
+    // Companion wolf trails smoothly behind-left of explorer in 3D space
+    const wolfSideX = -Math.cos(this.playerYaw) * 1.45 - Math.sin(this.playerYaw) * 1.1;
+    const wolfSideZ = -Math.sin(this.playerYaw) * 1.45 + Math.cos(this.playerYaw) * 1.1;
+    const desiredWX = this.playerX + wolfSideX;
+    const desiredWZ = this.playerZ + wolfSideZ;
+    this.wolfX += (desiredWX - this.wolfX) * Math.min(1, dt * 3.8);
+    this.wolfZ += (desiredWZ - this.wolfZ) * Math.min(1, dt * 3.8);
+
+    // Update live hover label
+    if (this.mode === 'playing' && !this.hasActiveOverlay() && !this.uiOverlayOpen) {
+      this.updateHoverLabel();
+    } else {
+      this.hoverLabel = null;
+    }
+  }
+
+  private updateHoverLabel(): void {
+    const cam = this.currentCam;
+    const { x: mx, y: my } = this.mousePos;
+
+    for (const c of this.placedChars) {
+      const pr = projectPoint3D(cam, c.x, 1.0, c.z);
+      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(28, pr.scale * 0.65)) {
+        const top = projectPoint3D(cam, c.x, 2.05, c.z);
+        this.hoverLabel = { text: c.def.name, sub: c.def.role, x: pr.sx, y: (top ? top.sy : pr.sy - 60) - 10 };
+        return;
+      }
+    }
+    for (const st of this.placedTech) {
+      const pr = projectPoint3D(cam, st.x, 1.2, st.z);
+      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(24, pr.scale * 0.72)) {
+        this.hoverLabel = { text: st.def.name, sub: st.def.category, x: pr.sx, y: pr.sy - 36 };
+        return;
+      }
+    }
+    for (const l of this.placedLecterns) {
+      const pr = projectPoint3D(cam, l.x, 0.85, l.z);
+      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(22, pr.scale * 0.65)) {
+        this.hoverLabel = { text: l.def.label, sub: l.def.libraryName, x: pr.sx, y: pr.sy - 36 };
+        return;
+      }
+    }
+    for (const a of this.placedArtifacts) {
+      const pr = projectPoint3D(cam, a.x, 0.9, a.z);
+      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(22, pr.scale * 0.65)) {
+        this.hoverLabel = { text: a.def.title, sub: a.def.subtitle, x: pr.sx, y: pr.sy - 36 };
+        return;
+      }
+    }
+    for (const n of this.placedNodes) {
+      const pr = projectPoint3D(cam, n.x, 1.1, n.z);
+      if (pr && pr.cz < 64 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(24, pr.scale * 0.72)) {
+        this.hoverLabel = { text: n.def.title, sub: `${n.def.frequencyHz} Hz · ${n.def.theme}`, x: pr.sx, y: pr.sy - 38 };
+        return;
+      }
+    }
+    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 1.6, this.timeMachinePos[1]);
+    if (tmPr && tmPr.cz < 55 && Math.hypot(mx - tmPr.sx, my - tmPr.sy) < Math.max(30, tmPr.scale * 1.15)) {
+      this.hoverLabel = { text: 'Chronos Time Gate', sub: 'Summon any historical era', x: tmPr.sx, y: tmPr.sy - 56 };
+      return;
+    }
+    const archPr = projectPoint3D(cam, this.archwayPos[0], 2.5, this.archwayPos[1]);
+    if (archPr && archPr.cz < 55 && Math.hypot(mx - archPr.sx, my - archPr.sy) < Math.max(36, archPr.scale * 1.6)) {
+      this.hoverLabel = {
+        text: this.realm === 'surface' ? 'Enter Hidden Sanctuary' : 'Return to Surface',
+        sub: 'Portal Gate',
+        x: archPr.sx,
+        y: archPr.sy - 48,
+      };
+      return;
+    }
+    this.hoverLabel = null;
+  }
+
+  private render(): void {
+    if (this.mode === 'title') {
+      this.renderTitleHeroScene();
       return;
     }
 
-    if (code === 'KeyM') {
-      this.toggleMute();
-      return;
+    const ctx = this.ctx;
+    const art = REALM_ART[this.realm];
+    const meta = REALM_META[this.realm];
+    const cam = this.computeActiveCamera();
+    this.currentCam = cam;
+
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    // 1. Seamless 360° Cylindrical Skybox & Distant Citadel Skyline
+    const img = this.images[art.imageSrc];
+    drawSkyPanorama360(ctx, cam, img, this.realm, {
+      top: colorIntToHex(meta.skyTop),
+      mid: colorIntToHex(meta.skyMid),
+      horizon: colorIntToHex(meta.skyHorizon),
+    });
+
+    // 2. Animated Sky Airships & Birds across 360° skybox
+    if (this.realm !== 'surface') {
+      this.drawSkyAirships(ctx, cam);
+    }
+    this.drawSkyBirds(ctx, cam);
+
+    // 3. True 3D Perspective-Projected Ground Plane, Bridges & Reflecting Water Canals
+    const bufW = this.quality === 'low' ? 220 : this.quality === 'medium' ? 280 : 340;
+    const bufH = Math.round(bufW * (this.viewH / Math.max(1, this.viewW)));
+    renderPerspectiveGround(ctx, cam, this.realm, this.elapsed, bufW, Math.max(120, bufH));
+
+    // 4. Ground Click-to-Walk Destination Ring & 3D Aether Pulse Waves
+    this.drawGroundIndicators(ctx, cam);
+
+    // 5. Gather ALL 3D Entities, Architecture, Landmarks, Wolf & Player for Back-to-Front Depth Sorting
+    const queue: Renderable3D[] = [];
+
+    // Architectural & botanical props (columns, arched gates, pavilions, hangars, oaks, palms, sakura, pines)
+    for (const prop of this.worldProps) {
+      const pr = projectPoint3D(cam, prop.x, 0, prop.z);
+      if (!pr || pr.cz > 125) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => drawWorldProp3D(ctx, cam, prop, this.elapsed),
+      });
     }
 
-    this.keys.add(code);
-  };
+    // Campfire
+    const firePr = projectPoint3D(cam, this.campfirePos[0], 0, this.campfirePos[1]);
+    if (firePr && firePr.cz < 95) {
+      queue.push({
+        depth: firePr.cz,
+        draw: () => this.drawCampfire3D(ctx, cam),
+      });
+    }
 
-  private onKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.code);
-  };
+    // Chronos Time Gate
+    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 0, this.timeMachinePos[1]);
+    if (tmPr && tmPr.cz < 105) {
+      queue.push({
+        depth: tmPr.cz,
+        draw: () => this.drawTimeGate3D(ctx, cam),
+      });
+    }
 
-  private tryLockPointer(): void {
-    if (this.hasActiveCard() || this.uiBlockingPointer || this.mode !== 'playing') return;
-    try {
-      const dom = this.renderer?.domElement;
-      if (dom && document.pointerLockElement !== dom && typeof dom.requestPointerLock === 'function') {
-        const maybePromise = dom.requestPointerLock() as unknown as Promise<void> | undefined;
-        if (maybePromise && typeof maybePromise.catch === 'function') {
-          maybePromise.catch(() => {
-            // Smooth drag-look fallback works seamlessly if iframe blocks pointer lock
+    // Veil Portal Beacon
+    const archPr = projectPoint3D(cam, this.archwayPos[0], 0, this.archwayPos[1]);
+    if (archPr && archPr.cz < 105) {
+      queue.push({
+        depth: archPr.cz,
+        draw: () => this.drawVeilPortal3D(ctx, cam),
+      });
+    }
+
+    // Discovery Crystal Nodes
+    for (const n of this.placedNodes) {
+      const pr = projectPoint3D(cam, n.x, 0, n.z);
+      if (!pr || pr.cz > 95) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => this.drawNode3D(ctx, cam, n),
+      });
+    }
+
+    // Artifacts
+    for (const a of this.placedArtifacts) {
+      const pr = projectPoint3D(cam, a.x, 0, a.z);
+      if (!pr || pr.cz > 85) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => this.drawArtifact3D(ctx, cam, a),
+      });
+    }
+
+    // Library Lecterns
+    for (const l of this.placedLecterns) {
+      const pr = projectPoint3D(cam, l.x, 0, l.z);
+      if (!pr || pr.cz > 85) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => this.drawLectern3D(ctx, cam, l),
+      });
+    }
+
+    // Tech Stations
+    for (const st of this.placedTech) {
+      const pr = projectPoint3D(cam, st.x, 0, st.z);
+      if (!pr || pr.cz > 90) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => this.drawTechStation3D(ctx, cam, st),
+      });
+    }
+
+    // Historical & Fictional NPCs (true depth-sorted photorealistic figures)
+    for (const c of this.placedChars) {
+      const pr = projectPoint3D(cam, c.x, 0, c.z);
+      if (!pr || pr.cz > 85) continue;
+      queue.push({
+        depth: pr.cz,
+        draw: () => this.drawCharacter3D(ctx, cam, c),
+      });
+    }
+
+    // Summoned Time Travel Guest
+    if (this.summonedGuest) {
+      const gx = this.timeMachinePos[0] - 2.0;
+      const gz = this.timeMachinePos[1] + 1.0;
+      const pr = projectPoint3D(cam, gx, 0, gz);
+      if (pr && pr.cz < 85) {
+        queue.push({
+          depth: pr.cz,
+          draw: () => this.drawSummonedGuest3D(ctx, cam, gx, gz),
+        });
+      }
+    }
+
+    // Silver Timber Wolf Companion & Player Explorer (in 3rd-person / overview modes)
+    if (this.cameraMode !== 'first-person') {
+      if (art.showWolfCompanion) {
+        const wPr = projectPoint3D(cam, this.wolfX, 0, this.wolfZ);
+        if (wPr && wPr.cz > 0.35) {
+          const wScale = clamp((0.88 * cam.focal) / wPr.cz / 88, 0.14, 2.2);
+          const relYaw = wrapAngle(this.playerYaw - cam.yaw);
+          const wFacing: 1 | -1 = Math.sin(relYaw) < -0.15 ? -1 : 1;
+          queue.push({
+            depth: wPr.cz,
+            draw: () =>
+              drawWolfCompanion2D(
+                ctx,
+                wPr.sx,
+                wPr.sy,
+                wScale,
+                this.elapsed,
+                this.walkPhase,
+                this.speedRatio,
+                wFacing
+              ),
           });
         }
       }
-    } catch {
-      // Seamless fallback
+
+      const pPr = projectPoint3D(cam, this.playerX, 0, this.playerZ);
+      if (pPr && pPr.cz > 0.45) {
+        const pScale = clamp((1.84 * cam.focal) / pPr.cz / 192, 0.16, 2.4);
+        const relYaw = wrapAngle(this.playerYaw - cam.yaw);
+        queue.push({
+          depth: pPr.cz,
+          draw: () =>
+            drawCharacter2D(ctx, this.appearance, {
+              x: pPr.sx,
+              y: pPr.sy,
+              scale: pScale,
+              time: this.elapsed,
+              walkPhase: this.walkPhase,
+              speedRatio: this.speedRatio,
+              facing: this.playerFacing,
+              viewAngle: relYaw * 0.42,
+              sitting: this.sittingAtFire,
+              jumpOffset: this.jumpHeight * pPr.scale,
+              windStrength: 1.0,
+              profileId: this.activeProfileId,
+            }),
+        });
+      }
+    }
+
+    // Painter's Algorithm sort (farthest -> nearest)
+    queue.sort((a, b) => b.depth - a.depth);
+    for (const item of queue) {
+      item.draw();
+    }
+
+    // 6. Volumetric 3D Ambient Motes
+    this.drawAmbientMotes3D(ctx, cam, art);
+
+    // 7. Celebratory interactive sparkles
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const bp of this.bursts) {
+      const a = Math.max(0, 1 - bp.life / bp.maxLife);
+      ctx.fillStyle = `rgba(${bp.color}, ${a})`;
+      ctx.beginPath();
+      ctx.arc(bp.x, bp.y, bp.r * a + 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 8. Top-center Cardinal Compass HUD so player knows orientation in all 360°
+    if (!this.hasActiveOverlay() && !this.uiOverlayOpen) {
+      const pins: CompassPin[] = [
+        ...this.placedNodes
+          .filter((n) => !this.discoveredIds.has(n.def.id))
+          .map((n) => ({ x: n.x, z: n.z, color: n.def.accentHex, priority: 2 })),
+        ...this.placedChars
+          .filter((c) => !this.metIds.has(c.def.id))
+          .map((c) => ({ x: c.x, z: c.z, color: c.def.accentHex, priority: 1 })),
+        { x: this.archwayPos[0], z: this.archwayPos[1], color: '#78e8ff', priority: 2 },
+        { x: this.timeMachinePos[0], z: this.timeMachinePos[1], color: '#ffd984', priority: 2 },
+      ];
+      drawCompassHUD(ctx, this.viewW, cam.yaw, this.playerX, this.playerZ, pins);
+    }
+
+    // 9. Crisp hover nameplate
+    if (this.hoverLabel) {
+      this.drawFloatingTag(ctx, this.hoverLabel.text, this.hoverLabel.sub, this.hoverLabel.x, this.hoverLabel.y);
     }
   }
 
-  private onPointerDown = (e: PointerEvent) => {
-    if (this.mode !== 'playing') return;
-    if (this.pointerLocked) {
-      // Click while pointer-locked fires center reticle raycast
-      this.handleCanvasTap(window.innerWidth / 2, window.innerHeight / 2);
-      return;
-    }
-    this.isDragging = true;
-    this.dragMoved = 0;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
-  };
+  /** Preserves the iconic golden-hour hero overview landing framing on Title screen. */
+  private renderTitleHeroScene(): void {
+    const ctx = this.ctx;
+    const art = REALM_ART.surface;
+    const img = this.images[art.imageSrc];
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-  private onPointerMove = (e: PointerEvent) => {
-    if (this.mode !== 'playing') return;
-
-    if (this.pointerLocked) {
-      const sens = 0.0022 * this.lookSensitivity;
-      const ySign = this.invertY ? -1 : 1;
-      this.targetYaw -= e.movementX * sens;
-      this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - e.movementY * sens * ySign));
-      // Immediate camera feedback for zero pointer-lock lag
-      this.yaw = this.targetYaw;
-      this.pitch = this.targetPitch;
-      return;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const sc = Math.max(this.viewW / img.naturalWidth, this.viewH / img.naturalHeight);
+      const dw = img.naturalWidth * sc;
+      const dh = img.naturalHeight * sc;
+      const sway = Math.sin(this.elapsed * 0.14) * Math.max(0, (dw - this.viewW) * 0.35);
+      ctx.drawImage(img, (this.viewW - dw) * 0.5 - sway, (this.viewH - dh) * 0.5, dw, dh);
     }
 
-    if (!this.isDragging) return;
-    const dx = e.clientX - this.lastPointerX;
-    const dy = e.clientY - this.lastPointerY;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
-    this.dragMoved += Math.hypot(dx, dy);
-
-    if (this.enteringFromTitle) this.enteringFromTitle = false;
-
-    const sens = 0.0048 * this.lookSensitivity;
-    const ySign = this.invertY ? -1 : 1;
-    this.targetYaw -= dx * sens;
-    this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - dy * sens * ySign));
-  };
-
-  private onPointerUp = (e: PointerEvent) => {
-    if (!this.isDragging) return;
-    this.isDragging = false;
-    if (this.mode === 'playing' && this.dragMoved < 9) {
-      const hitAnything = this.handleCanvasTap(e.clientX, e.clientY);
-      if (!hitAnything && e.pointerType === 'mouse' && !this.hasActiveCard() && !this.uiBlockingPointer) {
-        this.tryLockPointer();
-      }
-    }
-  };
-
-  private handleCanvasTap(clientX: number, clientY: number): boolean {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    _raycaster.setFromCamera(_pointer, this.camera);
-
-    const hits: THREE.Object3D[] = [];
-    for (const c of this.world.characters) if (c.def.realm === this.realm) hits.push(c.hitMesh);
-    for (const l of this.world.lecterns) if (l.def.realm === this.realm) hits.push(l.hitMesh);
-    for (const a of this.world.artifacts) if (a.def.realm === this.realm) hits.push(a.hitMesh);
-    for (const t of this.world.techStations) if (t.def.realm === this.realm) hits.push(t.hitMesh);
-    for (const n of this.world.nodes) if (n.def.realm === this.realm) hits.push(n.hitMesh);
-    if (this.realm === 'surface') {
-      hits.push(this.world.timeMachineHitMesh);
-      if (this.summonedGuest && this.world.timeGuest.group.visible) {
-        hits.push(this.world.timeGuest.hitMesh);
-      }
-    }
-
-    const intersects = _raycaster.intersectObjects(hits, false);
-    if (intersects.length > 0) {
-      const data = intersects[0].object.userData;
-      if (data.charId) {
-        const ch = this.world.characters.find((c) => c.def.id === data.charId);
-        if (ch) this.activateCharacter(ch);
-      } else if (data.timeGuest && this.summonedGuest) {
-        this.activateTimeGuest(this.summonedGuest);
-      } else if (data.timeMachine) {
-        this.releasePointerLock();
-        this.callbacks.onTimeMachineOpen?.();
-      } else if (data.lecternId) {
-        const lv = this.world.lecterns.find((l) => l.def.id === data.lecternId);
-        if (lv) this.activateLectern(lv);
-      } else if (data.artifactId) {
-        const av = this.world.artifacts.find((a) => a.def.id === data.artifactId);
-        if (av) this.activateArtifact(av);
-      } else if (data.techId) {
-        const tv = this.world.techStations.find((t) => t.def.id === data.techId);
-        if (tv) this.activateTech(tv);
-      } else if (data.nodeId) {
-        const found = this.world.nodes.find((n) => n.def.id === data.nodeId);
-        if (found) this.activateNode(found);
-      }
-      return true;
-    }
-    return false;
+    const playerScale = clamp(this.viewH / 285, 1.45, 2.75);
+    drawWolfCompanion2D(
+      ctx,
+      this.viewW * 0.365,
+      this.viewH * 0.92,
+      playerScale * 0.96,
+      this.elapsed,
+      0,
+      0,
+      1
+    );
+    drawCharacter2D(ctx, this.appearance, {
+      x: this.viewW * 0.5,
+      y: this.viewH * 0.915,
+      scale: playerScale,
+      time: this.elapsed,
+      walkPhase: 0,
+      speedRatio: 0,
+      facing: 1,
+      windStrength: 1.0,
+      profileId: this.activeProfileId,
+    });
   }
 
-  // --- Public UI Controls ---
+  private drawSkyAirships(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    const normYaw = (((cam.yaw / (Math.PI * 2)) % 1) + 1) % 1;
+    for (const s of this.airships) {
+      let relU = s.u - normYaw;
+      while (relU > 0.5) relU -= 1;
+      while (relU < -0.5) relU += 1;
+      if (Math.abs(relU) > 0.35) continue;
+
+      const x = this.viewW * 0.5 + relU * this.viewW * 1.9;
+      const y = cam.horizonY - (0.35 - s.v) * this.viewH * 0.85 + Math.sin(this.elapsed * 0.7 + s.bobPhase) * 6;
+      const sc = s.scale * clamp(this.viewH / 760, 0.55, 1.15);
+      const dir = s.speed >= 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(dir * sc, sc);
+      ctx.fillStyle = '#3f2818';
+      ctx.beginPath();
+      ctx.moveTo(-16, 16);
+      ctx.lineTo(14, 16);
+      ctx.lineTo(18, 10);
+      ctx.lineTo(-18, 10);
+      ctx.closePath();
+      ctx.fill();
+      const eg = ctx.createLinearGradient(-34, -22, 34, 4);
+      eg.addColorStop(0, '#c89b62');
+      eg.addColorStop(0.45, '#f2d9a8');
+      eg.addColorStop(1, '#6b4728');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.ellipse(0, -10, 32, 13.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawSkyBirds(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    const normYaw = (((cam.yaw / (Math.PI * 2)) % 1) + 1) % 1;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(25, 32, 42, 0.74)';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.6;
+    for (const b of this.birds) {
+      let relU = b.u - normYaw;
+      while (relU > 0.5) relU -= 1;
+      while (relU < -0.5) relU += 1;
+      if (Math.abs(relU) > 0.35) continue;
+      const bx = this.viewW * 0.5 + relU * this.viewW * 1.9;
+      const by = Math.max(24, cam.horizonY - (0.38 - b.v) * this.viewH * 0.75);
+      const flap = Math.sin(b.wingPhase) * b.size * 0.65;
+      ctx.beginPath();
+      ctx.moveTo(bx - b.size, by + flap);
+      ctx.quadraticCurveTo(bx - b.size * 0.45, by - Math.abs(flap) * 0.4 - 1.5, bx, by);
+      ctx.quadraticCurveTo(bx + b.size * 0.45, by - Math.abs(flap) * 0.4 - 1.5, bx + b.size, by + flap);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawGroundIndicators(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    if (this.targetXZ) {
+      const tp = projectPoint3D(cam, this.targetXZ.x, 0.02, this.targetXZ.z);
+      if (tp && tp.cz < 75) {
+        const rad = Math.max(8, tp.scale * (0.45 + 0.12 * Math.sin(this.elapsed * 6)));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(246, 214, 134, 0.85)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(tp.sx, tp.sy, rad, rad * 0.38, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    for (const pw of this.pulses) {
+      const pt = projectPoint3D(cam, pw.x, 0.04, pw.z);
+      if (!pt) continue;
+      const rPx = Math.max(12, pw.radius * pt.scale);
+      ctx.save();
+      ctx.strokeStyle = `rgba(${pw.color}, ${pw.alpha * 0.85})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.ellipse(pt.sx, pt.sy, rPx, rPx * 0.35, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawCampfire3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    const pt = projectPoint3D(cam, this.campfirePos[0], 0, this.campfirePos[1]);
+    if (!pt) return;
+    const s = clamp(pt.scale * 0.018, 0.25, 1.8);
+    const flicker = 0.84 + 0.16 * Math.sin(this.elapsed * 10.2) + 0.08 * Math.sin(this.elapsed * 17.7);
+
+    ctx.save();
+    const spill = ctx.createRadialGradient(pt.sx, pt.sy, 4, pt.sx, pt.sy, 86 * s * flicker);
+    spill.addColorStop(0, 'rgba(255, 198, 92, 0.48)');
+    spill.addColorStop(0.45, 'rgba(255, 118, 28, 0.22)');
+    spill.addColorStop(1, 'rgba(255, 82, 12, 0)');
+    ctx.fillStyle = spill;
+    ctx.beginPath();
+    ctx.ellipse(pt.sx, pt.sy, 86 * s * flicker, 30 * s * flicker, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const sx = pt.sx + Math.cos(a) * 20 * s;
+      const sy = pt.sy + Math.sin(a) * 6.8 * s;
+      ctx.fillStyle = i % 2 === 0 ? '#5c544a' : '#3a342e';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 6.2 * s, 4.2 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#332016';
+    ctx.lineWidth = Math.max(2, 6 * s);
+    ctx.beginPath();
+    ctx.moveTo(pt.sx - 15 * s, pt.sy + 3 * s);
+    ctx.lineTo(pt.sx + 14 * s, pt.sy - 3 * s);
+    ctx.moveTo(pt.sx + 15 * s, pt.sy + 4 * s);
+    ctx.lineTo(pt.sx - 13 * s, pt.sy - 2 * s);
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let t = -1; t <= 1; t++) {
+      const lean = Math.sin(this.elapsed * (8.5 + t * 2) + t) * 4 * s;
+      const h = (t === 0 ? 40 : 28) * s * flicker;
+      const fx = pt.sx + t * 6.5 * s;
+      const flg = ctx.createLinearGradient(fx, pt.sy + 2, fx + lean, pt.sy - h);
+      flg.addColorStop(0, 'rgba(255, 250, 212, 0.95)');
+      flg.addColorStop(0.32, 'rgba(255, 168, 42, 0.85)');
+      flg.addColorStop(0.75, 'rgba(232, 68, 12, 0.55)');
+      flg.addColorStop(1, 'rgba(180, 24, 6, 0)');
+      ctx.fillStyle = flg;
+      ctx.beginPath();
+      ctx.moveTo(fx - 7 * s, pt.sy + 2);
+      ctx.quadraticCurveTo(fx - 4 * s + lean * 0.5, pt.sy - h * 0.65, fx + lean, pt.sy - h);
+      ctx.quadraticCurveTo(fx + 6 * s + lean * 0.5, pt.sy - h * 0.55, fx + 7 * s, pt.sy + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawTimeGate3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    const base = projectPoint3D(cam, this.timeMachinePos[0], 0, this.timeMachinePos[1]);
+    const center = projectPoint3D(cam, this.timeMachinePos[0], 1.75, this.timeMachinePos[1]);
+    if (!base || !center) return;
+    const rPx = Math.max(12, center.scale * 1.15);
+
+    ctx.save();
+    const sh = ctx.createRadialGradient(base.sx, base.sy, 2, base.sx, base.sy, rPx * 1.25);
+    sh.addColorStop(0, 'rgba(8, 10, 14, 0.6)');
+    sh.addColorStop(1, 'rgba(8, 10, 14, 0)');
+    ctx.fillStyle = sh;
+    ctx.beginPath();
+    ctx.ellipse(base.sx, base.sy, rPx * 1.25, rPx * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stone plinth
+    ctx.fillStyle = '#5c5244';
+    ctx.fillRect(base.sx - rPx * 0.85, base.sy - rPx * 0.32, rPx * 1.7, rPx * 0.32);
+
+    ctx.translate(center.sx, center.sy);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, rPx * 1.45);
+    glow.addColorStop(0, 'rgba(130, 238, 255, 0.78)');
+    glow.addColorStop(0.5, 'rgba(232, 194, 108, 0.32)');
+    glow.addColorStop(1, 'rgba(130, 232, 255, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, rPx * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#d8aa4c';
+    ctx.lineWidth = Math.max(2, rPx * 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, rPx, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.rotate(this.elapsed * 0.85);
+    ctx.strokeStyle = '#ffe094';
+    ctx.lineWidth = Math.max(1.2, rPx * 0.08);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rPx * 0.8, rPx * 0.36, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rPx * 0.8, rPx * 0.36, Math.PI * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    const core = ctx.createRadialGradient(0, 0, 1, 0, 0, rPx * 0.45);
+    core.addColorStop(0, '#ffffff');
+    core.addColorStop(0.45, '#8eeaff');
+    core.addColorStop(1, 'rgba(32, 148, 232, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, rPx * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawVeilPortal3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
+    const base = projectPoint3D(cam, this.archwayPos[0], 0, this.archwayPos[1]);
+    const center = projectPoint3D(cam, this.archwayPos[0], 2.4, this.archwayPos[1]);
+    if (!base || !center) return;
+    const w = Math.max(16, center.scale * 1.45);
+    const h = Math.max(24, base.sy - center.sy);
+
+    ctx.save();
+    // Carved archway pillars
+    ctx.fillStyle = '#c4b89e';
+    ctx.fillRect(base.sx - w, center.sy - h * 0.3, w * 0.28, h * 1.3);
+    ctx.fillRect(base.sx + w * 0.72, center.sy - h * 0.3, w * 0.28, h * 1.3);
+    ctx.strokeStyle = '#e8dcc2';
+    ctx.lineWidth = Math.max(3, w * 0.22);
+    ctx.beginPath();
+    ctx.arc(base.sx, center.sy - h * 0.25, w * 0.86, Math.PI, 0);
+    ctx.stroke();
+
+    // Vertical portal aperture energy
+    const col = this.realm === 'surface' ? '100, 224, 255' : '255, 214, 128';
+    const pg = ctx.createRadialGradient(center.sx, center.sy, 2, center.sx, center.sy, w * 0.95);
+    pg.addColorStop(0, '#ffffff');
+    pg.addColorStop(0.45, `rgba(${col}, 0.65)`);
+    pg.addColorStop(1, `rgba(${col}, 0)`);
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.ellipse(center.sx, center.sy + h * 0.15, w * 0.68, h * 0.82, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawNode3D(ctx: CanvasRenderingContext2D, cam: Camera3D, n: PlacedItem3D<DiscoveryNodeDef>): void {
+    const bobY = 1.05 + Math.sin(this.elapsed * 2.2 + n.phase) * 0.18;
+    const base = projectPoint3D(cam, n.x, 0, n.z);
+    const pt = projectPoint3D(cam, n.x, bobY, n.z);
+    if (!base || !pt) return;
+    const sc = clamp(pt.scale * 0.022, 0.24, 1.9);
+    const done = this.discoveredIds.has(n.def.id);
+    const rgb = hexToRgbStr(done ? '#8cffca' : n.def.accentHex);
+
+    ctx.save();
+    const g = ctx.createRadialGradient(pt.sx, pt.sy, 1, pt.sx, pt.sy, 28 * sc);
+    g.addColorStop(0, `rgba(${rgb}, ${done ? 0.5 : 0.78})`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pt.sx, pt.sy, 28 * sc, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(${rgb}, 0.88)`;
+    ctx.beginPath();
+    ctx.moveTo(pt.sx, pt.sy - 16 * sc);
+    ctx.lineTo(pt.sx + 9 * sc, pt.sy + 2 * sc);
+    ctx.lineTo(pt.sx, pt.sy + 14 * sc);
+    ctx.lineTo(pt.sx - 9 * sc, pt.sy + 2 * sc);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+    ctx.beginPath();
+    ctx.moveTo(pt.sx, pt.sy - 16 * sc);
+    ctx.lineTo(pt.sx + 2 * sc, pt.sy + 2 * sc);
+    ctx.lineTo(pt.sx - 9 * sc, pt.sy + 2 * sc);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 252, 236, 0.9)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawArtifact3D(ctx: CanvasRenderingContext2D, cam: Camera3D, a: PlacedItem3D<ArtifactDef>): void {
+    const bobY = 0.95 + Math.sin(this.elapsed * 1.9 + a.phase) * 0.14;
+    const pt = projectPoint3D(cam, a.x, bobY, a.z);
+    if (!pt) return;
+    const sc = clamp(pt.scale * 0.022, 0.24, 1.8);
+    const found = this.artifactIds.has(a.def.id);
+
+    ctx.save();
+    const rg = ctx.createRadialGradient(pt.sx, pt.sy, 2, pt.sx, pt.sy, 22 * sc);
+    rg.addColorStop(0, `rgba(${hexToRgbStr(found ? '#8cffc8' : '#ffd884')}, 0.52)`);
+    rg.addColorStop(1, 'rgba(255, 216, 132, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(pt.sx, pt.sy, 22 * sc, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = found ? '#163026' : '#241b12';
+    ctx.strokeStyle = found ? '#8cffc8' : '#f2d084';
+    ctx.lineWidth = Math.max(1.2, 2.2 * sc);
+    ctx.beginPath();
+    ctx.arc(pt.sx, pt.sy, 11 * sc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = found ? '#9effd2' : a.def.accentHex;
+    ctx.beginPath();
+    ctx.arc(pt.sx, pt.sy, 4.6 * sc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawLectern3D(ctx: CanvasRenderingContext2D, cam: Camera3D, l: PlacedItem3D<LibraryLecternDef>): void {
+    const pt = projectPoint3D(cam, l.x, 0, l.z);
+    if (!pt) return;
+    const sc = clamp(pt.scale * 0.022, 0.24, 1.8);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 8, 6, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(pt.sx, pt.sy + 1, 14 * sc, 4 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4a311e';
+    ctx.fillRect(pt.sx - 4 * sc, pt.sy - 22 * sc, 8 * sc, 22 * sc);
+    ctx.fillStyle = '#fbf0d2';
+    ctx.strokeStyle = '#c89b44';
+    ctx.lineWidth = Math.max(1, 1.4 * sc);
+    ctx.beginPath();
+    ctx.moveTo(pt.sx, pt.sy - 28 * sc);
+    ctx.lineTo(pt.sx - 13 * sc, pt.sy - 25 * sc);
+    ctx.lineTo(pt.sx - 12 * sc, pt.sy - 16 * sc);
+    ctx.lineTo(pt.sx, pt.sy - 19 * sc);
+    ctx.lineTo(pt.sx + 12 * sc, pt.sy - 16 * sc);
+    ctx.lineTo(pt.sx + 13 * sc, pt.sy - 25 * sc);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawTechStation3D(ctx: CanvasRenderingContext2D, cam: Camera3D, st: PlacedItem3D<TechStationDef>): void {
+    const pt = projectPoint3D(cam, st.x, 1.15, st.z);
+    if (!pt) return;
+    const sc = clamp(pt.scale * 0.024, 0.24, 1.9);
+    const mastered = this.masteredTechIds.has(st.def.id);
+    const col = mastered ? '#ffe48c' : st.def.accentHex;
+    const rgb = hexToRgbStr(col);
+
+    ctx.save();
+    ctx.translate(pt.sx, pt.sy);
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 32 * sc);
+    g.addColorStop(0, `rgba(${rgb}, 0.72)`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 32 * sc, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = mastered ? '#ffe8a2' : '#d8b468';
+    ctx.lineWidth = Math.max(1.2, 2.2 * sc);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17 * sc, 7 * sc, this.elapsed * 0.9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17 * sc, 7 * sc, -this.elapsed * 1.15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.4 * sc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawCharacter3D(ctx: CanvasRenderingContext2D, cam: Camera3D, c: PlacedItem3D<CharacterDef>): void {
+    const pt = projectPoint3D(cam, c.x, 0, c.z);
+    if (!pt) return;
+    const isNear = this.nearbyCharacter?.id === c.def.id;
+    const met = this.metIds.has(c.def.id);
+    const drawH = clamp((1.82 * cam.focal) / pt.cz, 22, 420);
+    const spriteKey = resolveNpcSpriteKey(c.def);
+    const sprite = getCharacterSprite(spriteKey);
+
+    ctx.save();
+    ctx.translate(pt.sx, pt.sy);
+
+    if (isNear) {
+      const hg = ctx.createRadialGradient(0, 0, 2, 0, 0, drawH * 0.36);
+      hg.addColorStop(0, `rgba(${hexToRgbStr(c.def.accentHex)}, 0.55)`);
+      hg.addColorStop(1, `rgba(${hexToRgbStr(c.def.accentHex)}, 0)`);
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, drawH * 0.36, drawH * 0.09, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const shGrad = ctx.createRadialGradient(0, 1, 2, 0, 1, drawH * 0.25);
+    shGrad.addColorStop(0, 'rgba(8, 8, 6, 0.56)');
+    shGrad.addColorStop(0.55, 'rgba(8, 8, 6, 0.24)');
+    shGrad.addColorStop(1, 'rgba(8, 8, 6, 0)');
+    ctx.fillStyle = shGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, drawH * 0.25, Math.max(3, drawH * 0.05), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (sprite) {
+      const breath = Math.sin(this.elapsed * 1.9 + c.phase) * 0.01;
+      const finalH = drawH * (1 + breath);
+      const drawW = finalH * sprite.aspect;
+      // Gently face toward the player horizontally
+      const toPlayerRight = (this.playerX - c.x) * cam.rx + (this.playerZ - c.z) * cam.rz;
+      const facing: 1 | -1 = toPlayerRight < 0 ? -1 : 1;
+      ctx.save();
+      ctx.scale(facing, 1);
+      const nf = getNaturalCharacterFilter(c.def.id);
+      if (nf) ctx.filter = nf;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(sprite.canvas, -drawW * 0.5, -finalH, drawW, finalH);
+      ctx.restore();
+
+      if (isNear) {
+        this.drawFloatingTag(ctx, c.def.name, met ? 'Talk again · E' : 'Speak · Tap or E', 0, -finalH - 12);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawSummonedGuest3D(ctx: CanvasRenderingContext2D, cam: Camera3D, gx: number, gz: number): void {
+    if (!this.summonedGuest) return;
+    const pt = projectPoint3D(cam, gx, 0, gz);
+    if (!pt) return;
+    const drawH = clamp((1.84 * cam.focal) / pt.cz, 24, 420);
+    const gKey = resolveGuestSpriteKey(this.summonedGuest);
+    const gSprite = getCharacterSprite(gKey);
+
+    ctx.save();
+    ctx.translate(pt.sx, pt.sy);
+    const gg = ctx.createRadialGradient(0, -drawH * 0.45, 4, 0, -drawH * 0.45, drawH * 0.5);
+    gg.addColorStop(0, `rgba(${hexToRgbStr(this.summonedGuest.accentHex)}, 0.42)`);
+    gg.addColorStop(1, `rgba(${hexToRgbStr(this.summonedGuest.accentHex)}, 0)`);
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.arc(0, -drawH * 0.45, drawH * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (gSprite) {
+      const breath = Math.sin(this.elapsed * 2.1) * 0.011;
+      const finalH = drawH * (1 + breath);
+      const drawW = finalH * gSprite.aspect;
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(gSprite.canvas, -drawW * 0.5, -finalH, drawW, finalH);
+      ctx.restore();
+      this.drawFloatingTag(ctx, this.summonedGuest.name, this.summonedGuest.yearLabel, 0, -finalH - 12);
+    }
+    ctx.restore();
+  }
+
+  private drawAmbientMotes3D(ctx: CanvasRenderingContext2D, cam: Camera3D, art: RealmArtConfig): void {
+    ctx.save();
+    for (const m of this.motes) {
+      const pr = projectPoint3D(cam, m.x, m.y, m.z);
+      if (!pr || pr.cz > 42) continue;
+      const twinkle = 0.45 + 0.55 * Math.sin(this.elapsed * 2.6 + m.phase);
+      const rgb = m.secondary ? art.particleSecondary : art.particleColor;
+      const rPx = clamp(m.r * (pr.scale * 0.028), 0.9, 6.5);
+      if (art.ambientTone === 'sakura') {
+        ctx.save();
+        ctx.translate(pr.sx, pr.sy);
+        ctx.rotate(this.elapsed * 1.4 + m.phase);
+        ctx.fillStyle = `rgba(${rgb}, ${0.72 * twinkle})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rPx * 1.7, rPx * 0.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        const g = ctx.createRadialGradient(pr.sx, pr.sy, 0, pr.sx, pr.sy, rPx * 2.6);
+        g.addColorStop(0, `rgba(255, 252, 240, ${0.85 * twinkle})`);
+        g.addColorStop(0.4, `rgba(${rgb}, ${0.48 * twinkle})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(pr.sx, pr.sy, rPx * 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawFloatingTag(ctx: CanvasRenderingContext2D, title: string, sub: string, x: number, y: number): void {
+    ctx.save();
+    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    const w1 = ctx.measureText(title).width;
+    ctx.font = '500 10px "JetBrains Mono", monospace';
+    const w2 = ctx.measureText(sub).width;
+    const padX = 12;
+    const boxW = Math.max(w1, w2) + padX * 2;
+    const boxH = 38;
+    const bx = x - boxW / 2;
+    const by = y - boxH;
+
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.88)';
+    ctx.strokeStyle = 'rgba(232, 207, 155, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff5dc';
+    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(title, x, by + 16);
+    ctx.fillStyle = '#e8cf9b';
+    ctx.font = '500 9.5px "JetBrains Mono", monospace';
+    ctx.fillText(sub, x, by + 30);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // PUBLIC API (100% compatible with App.tsx contract)
+  // =========================================================================
+
+  public setUiOverlayOpen(open: boolean): void {
+    this.uiOverlayOpen = open;
+    if (open) {
+      this.keys.clear();
+      this.joyX = 0;
+      this.joyY = 0;
+    }
+  }
+
   public startExperience(): void {
-    if (this.mode === 'playing') return;
     this.audio.init();
-    this.audio.playDiscoveryChime(432, [1, 1.5, 2]);
+    this.audio.resume();
+    this.audio.setRealm(this.realm);
     this.mode = 'playing';
-    this.enteringFromTitle = true;
-    this.enterProgress = 0;
-    this.playerPos.set(0, SURFACE_Y + 1.72, 11.4);
-    this.verticalVel = 0;
-    this.jumpOffset = 0;
-    this.isGrounded = true;
-    this.yaw = 0;
-    this.targetYaw = 0;
-    this.pitch = 0.05;
-    this.targetPitch = 0.05;
+    this.resetPlayerToSpawn(this.realm);
     this.emitState(true);
   }
 
@@ -1089,106 +2068,55 @@ export class SanctuaryEngine {
     this.artifactIds.clear();
     this.discoveredTechIds.clear();
     this.masteredTechIds.clear();
-    for (const n of this.world.nodes) n.discovered = false;
-    for (const c of this.world.characters) c.met = false;
-    for (const a of this.world.artifacts) a.discovered = false;
-    for (const t of this.world.techStations) {
-      t.mastered = false;
-      t.activeHz = t.def.defaultHz;
-      t.powerLevel = 0.4;
-      t.holoUniforms.uFreq.value = t.def.defaultHz;
-      t.holoUniforms.uPower.value = 0.4;
-      t.holoUniforms.uMastered.value = 0;
-      this.techFrequencies[t.def.id] = t.def.defaultHz;
-      this.techPowerLevels[t.def.id] = 0.4;
+    for (const s of TECH_STATIONS) {
+      this.techFrequencies[s.id] = s.defaultHz;
+      this.techPowerLevels[s.id] = 0.55;
     }
-    this.realm = 'surface';
-    this.realmBlend = 0;
-    this.targetBlend = 0;
     this.summonedGuest = null;
-    if (this.world.timeGuest?.group) this.world.timeGuest.group.visible = false;
-    this.syncRealmVisibility();
-    this.audio.setRealm('surface');
-    this.mode = 'title';
+    this.activeTimeGuest = null;
+    this.finaleActive = false;
+    this.realm = 'surface';
+    this.rebuildRealmLayout('surface');
     this.startExperience();
   }
 
   public continueFromSave(data: GameSaveData): void {
     this.audio.init();
-    this.audio.playDiscoveryChime(data.musicFrequency || 432, [1, 1.5, 2]);
-    if (data.activeProfileId) {
-      this.activeProfileId = data.activeProfileId;
-    }
-    this.discoveredIds = new Set(data.discoveredIds || []);
-    this.metIds = new Set(data.metIds || []);
-    this.artifactIds = new Set(data.artifactIds || []);
-    this.discoveredTechIds = new Set(data.discoveredTechIds || []);
-    this.masteredTechIds = new Set(data.masteredTechIds || []);
-    this.techFrequencies = { ...(data.techFrequencies || {}) };
-    this.techPowerLevels = { ...(data.techPowerLevels || {}) };
-
-    for (const n of this.world.nodes) n.discovered = this.discoveredIds.has(n.def.id);
-    for (const c of this.world.characters) c.met = this.metIds.has(c.def.id);
-    for (const a of this.world.artifacts) a.discovered = this.artifactIds.has(a.def.id);
-    for (const t of this.world.techStations) {
-      const hz = this.techFrequencies[t.def.id];
-      const pw = this.techPowerLevels[t.def.id];
-      if (typeof hz === 'number') {
-        t.activeHz = hz;
-        t.holoUniforms.uFreq.value = hz;
-      }
-      if (typeof pw === 'number') {
-        t.powerLevel = pw;
-        t.holoUniforms.uPower.value = pw;
-      }
-      t.mastered = this.masteredTechIds.has(t.def.id);
-      t.holoUniforms.uMastered.value = t.mastered ? 1.0 : 0.0;
-    }
-
-    const validRealm: RealmLayer = REALM_META[data.realm] ? data.realm : 'surface';
-    this.realm = validRealm;
-    this.realmBlend = validRealm === 'hidden' ? 1 : 0;
-    this.targetBlend = this.realmBlend;
-    this.syncRealmVisibility();
-    this.audio.setRealm(validRealm);
+    this.audio.resume();
+    this.realm = REALM_META[data.realm] ? data.realm : 'surface';
+    this.discoveredIds = new Set(data.discoveredIds);
+    this.metIds = new Set(data.metIds);
+    this.artifactIds = new Set(data.artifactIds);
+    this.discoveredTechIds = new Set(data.discoveredTechIds);
+    this.masteredTechIds = new Set(data.masteredTechIds);
+    this.techFrequencies = { ...this.techFrequencies, ...data.techFrequencies };
+    this.techPowerLevels = { ...this.techPowerLevels, ...data.techPowerLevels };
     this.audio.setMusicFrequency(data.musicFrequency || 432);
     this.audio.setVolumes(data.musicVolume ?? 0.72, data.sfxVolume ?? 0.8);
     this.audio.setMuted(Boolean(data.muted));
-
-    const meta = REALM_META[validRealm];
-    this.playerPos.set(
-      Number.isFinite(data.playerPos?.[0]) ? data.playerPos[0] : meta.spawnPos[0],
-      meta.floorY + 1.72,
-      Number.isFinite(data.playerPos?.[2]) ? data.playerPos[2] : meta.spawnPos[2]
-    );
-    this.verticalVel = 0;
-    this.jumpOffset = 0;
-    this.isGrounded = true;
-    this.yaw = Number.isFinite(data.yaw) ? data.yaw : meta.spawnYaw;
-    this.targetYaw = this.yaw;
-    this.pitch = Number.isFinite(data.pitch) ? Math.max(-0.68, Math.min(0.75, data.pitch)) : 0.04;
-    this.targetPitch = this.pitch;
+    this.audio.setRealm(this.realm);
+    if (data.activeProfileId) {
+      this.activeProfileId = data.activeProfileId;
+    }
+    this.rebuildRealmLayout(this.realm);
     this.mode = 'playing';
-    this.enteringFromTitle = false;
+    const rMax = Math.max(8, REALM_META[this.realm].maxRadius - 2.0);
+    const sx = Number(data.playerPos?.[0]) || REALM_META[this.realm].spawnPos[0];
+    const sz = Number(data.playerPos?.[2]) || REALM_META[this.realm].spawnPos[2];
+    const dist = Math.hypot(sx, sz);
+    this.playerX = dist > rMax ? (sx / dist) * rMax : sx;
+    this.playerZ = dist > rMax ? (sz / dist) * rMax : sz;
+    this.playerYaw = Number(data.yaw) || 0;
+    this.camYaw = this.playerYaw;
+    this.camPitch = clamp(Number(data.pitch) || 0.1, -0.34, 0.5);
+    this.wolfX = this.playerX - 1.5;
+    this.wolfZ = this.playerZ + 0.9;
     this.emitState(true);
   }
 
   public setPlayerAppearance(appearance: CharacterAppearance, profileId?: string): void {
+    this.appearance = appearance;
     if (profileId) this.activeProfileId = profileId;
-    if (!this.scene || this.disposed) return;
-    const prevPos = this.playerAvatar ? this.playerAvatar.group.position.clone() : new THREE.Vector3(0, SURFACE_Y, 10.6);
-    const prevRot = this.playerAvatar ? this.playerAvatar.group.rotation.y : 0;
-    const prevVis = this.playerAvatar ? this.playerAvatar.group.visible : true;
-    if (this.playerAvatar) {
-      this.scene.remove(this.playerAvatar.group);
-      this.playerAvatar.dispose();
-    }
-    const nextAvatar = buildPlayerAvatar(appearance);
-    nextAvatar.group.position.copy(prevPos);
-    nextAvatar.group.rotation.y = prevRot;
-    nextAvatar.group.visible = prevVis;
-    this.scene.add(nextAvatar.group);
-    this.playerAvatar = nextAvatar;
   }
 
   public getSaveSnapshot(): GameSaveData {
@@ -1197,9 +2125,9 @@ export class SanctuaryEngine {
       version: 1,
       savedAt: Date.now(),
       realm: this.realm,
-      playerPos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
-      yaw: this.yaw,
-      pitch: this.pitch,
+      playerPos: [this.playerX, REALM_META[this.realm].floorY + 1.72, this.playerZ],
+      yaw: this.camYaw,
+      pitch: this.camPitch,
       discoveredIds: Array.from(this.discoveredIds),
       metIds: Array.from(this.metIds),
       artifactIds: Array.from(this.artifactIds),
@@ -1216,51 +2144,13 @@ export class SanctuaryEngine {
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
-    this.graphicsQuality = quality;
-    if (!this.renderer || this.disposed) return;
-    const rawDpr = window.devicePixelRatio || 1;
-    if (this.isSoftwareGl || quality === 'low') {
-      this.renderer.setPixelRatio(Math.min(rawDpr, 1.0));
-      this.renderer.shadowMap.enabled = false;
-      this.sunLight.castShadow = false;
-      this.useComposer = false;
-    } else if (quality === 'medium') {
-      this.renderer.setPixelRatio(Math.min(rawDpr, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.sunLight.castShadow = true;
-      this.useComposer = Boolean(this.composer);
-    } else if (quality === 'high') {
-      this.renderer.setPixelRatio(Math.min(rawDpr, 1.75));
-      this.renderer.shadowMap.enabled = true;
-      this.sunLight.castShadow = true;
-      this.useComposer = Boolean(this.composer);
-    } else {
-      // cinematic
-      this.renderer.setPixelRatio(Math.min(rawDpr, 2.0));
-      this.renderer.shadowMap.enabled = true;
-      this.sunLight.castShadow = true;
-      this.useComposer = Boolean(this.composer);
-    }
-    this.renderer.shadowMap.needsUpdate = true;
-    const width = this.container.clientWidth || window.innerWidth;
-    const height = this.container.clientHeight || window.innerHeight;
-    this.renderer.setSize(width, height);
-    try {
-      if (this.composer && this.useComposer) {
-        this.composer.setSize(width, height);
-      }
-    } catch {
-      this.useComposer = false;
-    }
-    const meta = REALM_META[this.realm];
-    if (this.cloudGroup) {
-      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme && quality !== 'low';
-    }
+    this.quality = quality;
+    this.handleResize();
   }
 
   public setControlSettings(opts: { lookSensitivity?: number; invertY?: boolean }): void {
-    if (typeof opts.lookSensitivity === 'number' && Number.isFinite(opts.lookSensitivity)) {
-      this.lookSensitivity = Math.max(0.4, Math.min(2.2, opts.lookSensitivity));
+    if (typeof opts.lookSensitivity === 'number') {
+      this.lookSensitivity = clamp(opts.lookSensitivity, 0.4, 2.2);
     }
     if (typeof opts.invertY === 'boolean') {
       this.invertY = opts.invertY;
@@ -1272,173 +2162,152 @@ export class SanctuaryEngine {
   }
 
   public jump(): void {
-    if (this.mode !== 'playing' || this.sittingAtFire || this.transitioning) return;
-    if (!this.isGrounded) return;
-    this.isGrounded = false;
-    this.verticalVel = 6.2;
-    this.audio.init();
-    this.audio.playFootstep(
-      this.realm === 'beyondIce' ? 'ice' : this.realm === 'surface' ? 'grass' : 'stone',
-      true
-    );
+    if (this.jumpHeight === 0 && !this.sittingAtFire) {
+      this.jumpVel = 7.4;
+      this.audio.playFootstep('stone', true);
+    }
   }
 
   public setJoystickInput(x: number, y: number): void {
-    this.joystick.x = x;
-    this.joystick.y = y;
+    this.joyX = clamp(x, -1, 1);
+    this.joyY = clamp(y, -1, 1);
   }
 
   public emitAetherPulse(): void {
-    if (this.mode !== 'playing') return;
+    this.audio.init();
+    this.audio.resume();
     this.audio.playAetherPulse(this.realm === 'hidden');
-    this.pulseActive = true;
-    this.pulseRadius = 0.4;
-    this.pulseBoost = 1.0;
-    const floorY = REALM_META[this.realm].floorY;
-    this.pulseOrigin.set(this.playerPos.x, floorY + 0.14, this.playerPos.z);
-
-    this.pulseRing.visible = true;
-    this.pulseRing.position.copy(this.pulseOrigin);
-    this.pulseRing.scale.setScalar(0.5);
-    (this.pulseRing.material as THREE.MeshBasicMaterial).color.setHex(this.realm === 'hidden' ? 0x6ce8f2 : 0xf7ce74);
-
-    this.pulseDome.visible = true;
-    this.pulseDome.position.set(this.playerPos.x, floorY + 0.06, this.playerPos.z);
-    this.pulseDome.scale.setScalar(0.5);
-    (this.pulseDome.material as THREE.MeshBasicMaterial).color.setHex(this.realm === 'hidden' ? 0x8ef2ff : 0xffe4a0);
-
-    this.spawnBurst(this.playerPos.x, floorY + 0.9, this.playerPos.z, REALM_META[this.realm].accentHex, 16);
+    this.pulses.push({
+      x: this.playerX,
+      z: this.playerZ,
+      radius: 1.2,
+      maxRadius: 24,
+      alpha: 1,
+      color: this.realm === 'hidden' ? '120, 232, 255' : '255, 224, 140',
+    });
   }
 
   public interactNearby(): void {
-    if (this.nearbyChar) {
-      this.activateCharacter(this.nearbyChar);
+    this.audio.init();
+    this.audio.resume();
+    if (this.nearbyCharacter) {
+      this.activateCharacter(this.nearbyCharacter);
     } else if (this.nearTimeGuest && this.summonedGuest) {
-      this.activateTimeGuest(this.summonedGuest);
-    } else if (this.nearTimeMachine) {
-      this.releasePointerLock();
-      this.callbacks.onTimeMachineOpen?.();
+      this.activeTimeGuest = this.summonedGuest;
+      this.audio.playCharacterGreeting(528);
+      this.emitState(true);
     } else if (this.nearbyTech) {
-      this.activateTech(this.nearbyTech);
-    } else if (this.nearbyArtifact) {
-      this.activateArtifact(this.nearbyArtifact);
+      this.discoveredTechIds.add(this.nearbyTech.id);
+      this.activeTech = this.nearbyTech;
+      this.audio.playTechActivate(this.techFrequencies[this.nearbyTech.id] ?? this.nearbyTech.defaultHz, 0.9);
+      this.emitState(true);
     } else if (this.nearbyLectern) {
-      this.activateLectern(this.nearbyLectern);
+      this.activeLectern = this.nearbyLectern;
+      this.audio.playBookOpen();
+      this.emitState(true);
+    } else if (this.nearbyArtifact) {
+      this.artifactIds.add(this.nearbyArtifact.id);
+      this.activeArtifact = this.nearbyArtifact;
+      this.audio.playDiscoveryChime(this.nearbyArtifact.frequencyHz, [1, 1.25, 1.5]);
+      this.emitState(true);
     } else if (this.nearbyNode) {
-      this.activateNode(this.nearbyNode);
-    } else if (this.nearCampfire && !this.sittingAtFire) {
-      this.sitAtCampfire();
+      this.discoveredIds.add(this.nearbyNode.id);
+      this.activeNode = this.nearbyNode;
+      this.audio.playDiscoveryChime(this.nearbyNode.frequencyHz, this.nearbyNode.chordRatios);
+      this.checkFinale();
+      this.emitState(true);
+    } else if (this.nearCampfire) {
+      if (this.sittingAtFire) this.standFromCampfire();
+      else this.sitAtCampfire();
+    } else if (this.nearTimeMachine) {
+      this.audio.playTimeJump();
+      this.callbacks.onTimeMachineOpen?.();
     } else if (this.nearArchway) {
-      this.toggleRealm();
+      this.travelToRealm(this.realm === 'surface' ? 'hidden' : 'surface');
     }
   }
 
   public sitAtCampfire(): void {
-    if (this.realm !== 'surface' || this.sittingAtFire) return;
-    this.audio.init();
-    this.audio.playSoftResponse(432);
+    this.playerX = this.campfirePos[0] + 1.85;
+    this.playerZ = this.campfirePos[1] + 0.65;
+    this.playerYaw = Math.atan2(-1.85, 0.65);
     this.sittingAtFire = true;
-    this.playerVel.set(0, 0, 0);
-    const dx = CAMPFIRE_POS[0] - CAMPFIRE_SEAT_POS[0];
-    const dz = CAMPFIRE_POS[2] - CAMPFIRE_SEAT_POS[2];
-    this.targetYaw = Math.atan2(-dx, -dz);
-    this.targetPitch = -0.04;
-    this.releasePointerLock();
     this.emitState(true);
   }
 
   public standFromCampfire(): void {
-    if (!this.sittingAtFire) return;
     this.sittingAtFire = false;
-    this.playerPos.set(CAMPFIRE_SEAT_POS[0] + 0.55, SURFACE_Y + 1.72, CAMPFIRE_SEAT_POS[2] + 0.45);
-    this.targetPitch = 0.04;
     this.emitState(true);
   }
 
   public interactCharacterById(charId: string): void {
-    const ch = this.world.characters.find((c) => c.def.id === charId);
-    if (ch) {
-      this.activateCharacter(ch);
+    const c = CHARACTERS.find((x) => x.id === charId);
+    if (!c) return;
+    if (c.realm !== this.realm) {
+      this.realm = c.realm;
+      this.rebuildRealmLayout(this.realm);
+      this.resetPlayerToSpawn(this.realm);
+      this.audio.setRealm(this.realm);
     }
+    this.activateCharacter(c);
   }
 
   public tuneTechStation(stationId: string, hz: number): void {
-    const station = this.world.techStations.find((s) => s.def.id === stationId);
-    if (!station) return;
-    const clampedHz = Math.round(Math.max(396, Math.min(852, hz)));
-    station.activeHz = clampedHz;
-    station.holoUniforms.uFreq.value = clampedHz;
-    station.pulseReact = 0.72;
-    this.discoveredTechIds.add(stationId);
-    const distFromMastery = Math.abs(clampedHz - station.def.masteryHz);
-    const resonanceScore = Math.max(0.28, 1 - distFromMastery / 220);
-    station.powerLevel = Math.max(station.mastered ? 1.0 : 0.28, resonanceScore);
-    station.holoUniforms.uPower.value = station.powerLevel;
+    const clampedHz = clamp(Math.round(hz), 100, 1200);
     this.techFrequencies = { ...this.techFrequencies, [stationId]: clampedHz };
-    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
     this.audio.playTechDialClick(clampedHz);
-    this.spawnBurst(station.def.position[0], station.def.position[1] + 1.5, station.def.position[2], station.def.accentHex, 14);
     this.emitState(true);
   }
 
   public setTechFrequencyLive(stationId: string, hz: number): void {
-    const station = this.world.techStations.find((s) => s.def.id === stationId);
-    if (!station) return;
-    const clampedHz = Math.round(Math.max(396, Math.min(852, hz)));
-    station.activeHz = clampedHz;
-    station.holoUniforms.uFreq.value = clampedHz;
-    const distFromMastery = Math.abs(clampedHz - station.def.masteryHz);
-    const resonanceScore = Math.max(0.25, 1 - distFromMastery / 220);
-    station.powerLevel = station.mastered ? Math.max(0.95, resonanceScore) : resonanceScore;
-    station.holoUniforms.uPower.value = station.powerLevel;
+    const clampedHz = clamp(Math.round(hz), 100, 1200);
+    const station = TECH_STATIONS.find((s) => s.id === stationId);
     this.techFrequencies = { ...this.techFrequencies, [stationId]: clampedHz };
-    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
-    this.audio.setTechHum(clampedHz, 0.03 + resonanceScore * 0.045);
+    const dist = station ? Math.abs(clampedHz - station.masteryHz) : 120;
+    const score = Math.max(0, 1 - dist / 220);
+    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: Math.max(0.25, score) };
+    this.audio.setTechHum(clampedHz, 0.03 + score * 0.045);
     this.emitState(false);
   }
 
   public activateTechStation(stationId: string): { masteredNow: boolean; distanceHz: number } {
-    const station = this.world.techStations.find((s) => s.def.id === stationId);
+    const station = TECH_STATIONS.find((s) => s.id === stationId);
     if (!station) return { masteredNow: false, distanceHz: 999 };
     this.discoveredTechIds.add(stationId);
-    const distanceHz = Math.abs(station.activeHz - station.def.masteryHz);
+    const hz = this.techFrequencies[stationId] ?? station.defaultHz;
+    const distanceHz = Math.abs(hz - station.masteryHz);
     const locked = distanceHz <= 14;
-    station.pulseReact = 1.0;
 
     if (locked) {
-      const newlyMastered = !station.mastered;
-      station.mastered = true;
-      station.activeHz = station.def.masteryHz;
-      station.powerLevel = 1.0;
-      station.holoUniforms.uFreq.value = station.def.masteryHz;
-      station.holoUniforms.uPower.value = 1.15;
-      station.holoUniforms.uMastered.value = 1.0;
+      const newlyMastered = !this.masteredTechIds.has(stationId);
       this.masteredTechIds.add(stationId);
-      this.techFrequencies = { ...this.techFrequencies, [stationId]: station.def.masteryHz };
+      this.techFrequencies = { ...this.techFrequencies, [stationId]: station.masteryHz };
       this.techPowerLevels = { ...this.techPowerLevels, [stationId]: 1.0 };
-      this.audio.playTechMastery(station.def.masteryHz);
+      this.audio.playTechMastery(station.masteryHz);
       this.emitAetherPulse();
-      this.spawnBurst(station.def.position[0], station.def.position[1] + 2.0, station.def.position[2], '#ffe4a0', 32);
+      const placed = this.placedTech.find((t) => t.def.id === stationId);
+      if (placed) {
+        const pt = projectPoint3D(this.currentCam, placed.x, 1.2, placed.z);
+        if (pt) this.spawnBurst(pt.sx, pt.sy, '#ffe4a0', 30);
+      }
       this.emitState(true);
       return { masteredNow: newlyMastered, distanceHz: 0 };
     }
 
-    station.powerLevel = Math.max(0.35, 1 - distanceHz / 220);
-    station.holoUniforms.uPower.value = station.powerLevel;
-    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: station.powerLevel };
-    this.audio.playTechActivate(station.activeHz, station.powerLevel);
-    this.spawnBurst(station.def.position[0], station.def.position[1] + 1.5, station.def.position[2], station.def.accentHex, 18);
+    const power = Math.max(0.35, 1 - distanceHz / 220);
+    this.techPowerLevels = { ...this.techPowerLevels, [stationId]: power };
+    this.audio.playTechActivate(hz, power);
     this.emitState(true);
     return { masteredNow: false, distanceHz };
   }
 
   public learnTechWithMentor(techId: string): void {
-    const station = this.world.techStations.find((s) => s.def.id === techId);
+    const station = TECH_STATIONS.find((s) => s.id === techId);
     if (!station) return;
-    const mentor = this.world.characters.find((c) => c.def.id === station.def.mentorId);
+    const mentor = CHARACTERS.find((c) => c.id === station.mentorId);
     if (!mentor) return;
     this.activateCharacter(mentor);
-    this.callbacks.onMentorTeach?.(mentor.def, station.def.mentorLessonQuestion);
+    this.callbacks.onMentorTeach?.(mentor, station.mentorLessonQuestion);
   }
 
   public playResponseTone(hz: number): void {
@@ -1450,9 +2319,7 @@ export class SanctuaryEngine {
   }
 
   public setMusicFrequency(hz: number): void {
-    this.audio.init();
     this.audio.setMusicFrequency(hz);
-    this.audio.playSoftResponse(hz);
     this.emitState(true);
   }
 
@@ -1463,6 +2330,7 @@ export class SanctuaryEngine {
 
   public setCameraMode(mode: 'first-person' | 'cinematic' | 'overview'): void {
     this.cameraMode = mode;
+    this.camPitch = mode === 'overview' ? 0.32 : mode === 'cinematic' ? 0.11 : 0.02;
     this.emitState(true);
   }
 
@@ -1471,1376 +2339,74 @@ export class SanctuaryEngine {
   }
 
   public summonTimeTravelGuest(guest: TimeTravelGuestDef): void {
-    this.audio.init();
-    this.audio.playTimeJump();
-    this.clearActiveCards();
     this.summonedGuest = guest;
     this.activeTimeGuest = guest;
-    this.sittingAtFire = false;
-    this.veilFlash = 0.88;
-
-    // Tint sky & courtyard lights gently to reflect the visited era's atmosphere
-    this.eraTintColor.set(guest.accentHex).lerp(new THREE.Color(0xffffff), 0.52);
-
-    // Reveal and style the summoned 3D Time Guest standing beside the Chronos Gate
-    this.world.timeGuest.group.visible = true;
-    this.world.timeGuest.robeMat.color.set(guest.robeColorHex);
-    this.world.timeGuest.mantleMat.color.set(guest.accentHex);
-    this.world.timeGuest.pulseReact = 1.0;
-
-    // Teleport cleanly to Surface Sanctuary courtyard facing the Chronos Gate & guest
-    if (this.realm !== 'surface') {
-      this.realm = 'surface';
-      this.realmBlend = 0;
-      this.targetBlend = 0;
-      this.syncRealmVisibility();
-      this.audio.setRealm('surface');
-    }
-    this.playerPos.set(TIME_MACHINE_POS[0] - 4.0, SURFACE_Y + 1.72, TIME_MACHINE_POS[2] + 3.2);
-    this.yaw = Math.atan2(-(TIME_MACHINE_POS[0] - 1.5 - this.playerPos.x), -(TIME_MACHINE_POS[2] - this.playerPos.z));
-    this.targetYaw = this.yaw;
-    this.pitch = 0.04;
-    this.targetPitch = 0.04;
-
-    this.spawnBurst(TIME_MACHINE_POS[0], SURFACE_Y + 2.0, TIME_MACHINE_POS[2], guest.accentHex, 28);
-    this.spawnBurst(TIME_MACHINE_POS[0] - 2.1, SURFACE_Y + 1.5, TIME_MACHINE_POS[2] + 0.95, guest.accentHex, 18);
+    this.audio.init();
+    this.audio.resume();
+    this.audio.playTimeJump();
+    const pt = projectPoint3D(this.currentCam, this.timeMachinePos[0], 1.5, this.timeMachinePos[1]);
+    if (pt) this.spawnBurst(pt.sx, pt.sy, guest.accentHex, 34);
     this.emitState(true);
   }
 
   public reopenTimeGuest(): void {
     if (!this.summonedGuest) return;
-    this.activateTimeGuest(this.summonedGuest);
+    this.activeTimeGuest = this.summonedGuest;
+    this.emitState(true);
   }
 
   public closeOverlay(): void {
-    if (!this.hasActiveCard()) return;
     this.activeNode = null;
-    this.activeChar = null;
+    this.activeCharacter = null;
     this.activeLectern = null;
     this.activeArtifact = null;
     this.activeTech = null;
     this.activeTimeGuest = null;
-    this.emitState(true);
-  }
-
-  public toggleMute(): void {
-    const next = !this.audio.getMuted();
-    this.audio.init();
-    this.audio.setMuted(next);
-    this.emitState(true);
-  }
-
-  public toggleRealm(): void {
-    if (this.transitioning || this.mode !== 'playing') return;
-    const target: RealmLayer = this.realm === 'hidden' ? 'surface' : 'hidden';
-    this.travelToRealm(target);
-  }
-
-  public travelToRealm(targetRealm: RealmLayer): void {
-    if (this.transitioning || this.mode !== 'playing' || targetRealm === this.realm) return;
-    this.beginRealmTransition(targetRealm);
-  }
-
-  public resetToTitle(): void {
-    this.releasePointerLock();
-    this.mode = 'title';
-    this.realm = 'surface';
-    this.realmBlend = 0;
-    this.targetBlend = 0;
-    this.transitioning = false;
-    this.sittingAtFire = false;
-    this.nearCampfire = false;
-    this.closeOverlay();
-    this.nearbyNode = null;
-    this.nearbyChar = null;
-    this.nearbyLectern = null;
-    this.nearbyArtifact = null;
-    this.nearbyTech = null;
-    this.keys.clear();
-    this.joystick = { x: 0, y: 0 };
-    this.syncRealmVisibility();
-    this.audio.setRealm('surface');
     this.audio.setTechHum(432, 0);
     this.emitState(true);
   }
 
-  private syncRealmVisibility(): void {
-    const t = this.transitionTargetRealm;
-    this.world.surfaceGroup.visible = this.realm === 'surface' || (this.transitioning && t === 'surface');
-    this.world.hiddenGroup.visible = this.realm === 'hidden' || (this.transitioning && t === 'hidden');
-    this.world.passageGroup.visible = this.realm === 'surface' || this.realm === 'hidden';
-    this.world.beyondIceGroup.visible = this.realm === 'beyondIce' || (this.transitioning && t === 'beyondIce');
-    this.world.atlantisGroup.visible = this.realm === 'atlantis' || (this.transitioning && t === 'atlantis');
-    this.world.tartariaGroup.visible = this.realm === 'tartaria' || (this.transitioning && t === 'tartaria');
-    this.world.lemuriaGroup.visible = this.realm === 'lemuria' || (this.transitioning && t === 'lemuria');
-    this.world.shaolinGroup.visible = this.realm === 'shaolin' || (this.transitioning && t === 'shaolin');
-    this.world.antiquityGroup.visible = this.realm === 'antiquity' || (this.transitioning && t === 'antiquity');
-  }
-
-  private beginRealmTransition(targetRealm: RealmLayer): void {
+  public toggleMute(): void {
     this.audio.init();
+    this.audio.resume();
+    this.audio.setMuted(!this.audio.getMuted());
+    this.emitState(true);
+  }
+
+  public travelToRealm(targetRealm: RealmLayer): void {
+    if (this.transitioning || targetRealm === this.realm) return;
+    this.audio.init();
+    this.audio.resume();
     this.audio.playVeilTransition(targetRealm === 'hidden');
-    this.sittingAtFire = false;
-    this.nearCampfire = false;
+    this.closeOverlay();
     this.transitioning = true;
-    this.transitionProgress = 0;
-    this.transitionTargetRealm = targetRealm;
-    this.transitionFrom.copy(this.playerPos);
-    this.activeNode = null;
-    this.activeChar = null;
-    this.activeLectern = null;
-    this.activeArtifact = null;
-    this.activeTech = null;
-    this.nearbyNode = null;
-    this.nearbyChar = null;
-    this.nearbyLectern = null;
-    this.nearbyArtifact = null;
-    this.nearbyTech = null;
-    this.nearArchway = false;
-
-    const meta = REALM_META[targetRealm];
-    this.transitionTo.set(meta.spawnPos[0], meta.spawnPos[1], meta.spawnPos[2]);
-    this.targetYaw = meta.spawnYaw;
-    this.targetPitch = 0.04;
-    this.targetBlend = targetRealm === 'hidden' ? 1 : 0;
-    this.syncRealmVisibility();
+    this.transitionTimer = 0;
+    this.pendingRealm = targetRealm;
     this.emitState(true);
   }
 
-  private clearActiveCards(): void {
-    this.activeNode = null;
-    this.activeChar = null;
-    this.activeLectern = null;
-    this.activeArtifact = null;
-    this.activeTech = null;
-    this.activeTimeGuest = null;
-    this.releasePointerLock();
-  }
-
-  private activateTimeGuest(guest: TimeTravelGuestDef): void {
-    this.audio.playCharacterGreeting(528);
-    this.world.timeGuest.pulseReact = 1.0;
-    this.clearActiveCards();
-    this.activeTimeGuest = guest;
-    this.spawnBurst(TIME_MACHINE_POS[0] - 2.1, SURFACE_Y + 1.5, TIME_MACHINE_POS[2] + 0.95, guest.accentHex, 14);
+  public resetToTitle(): void {
+    this.closeOverlay();
+    this.mode = 'title';
+    this.sittingAtFire = false;
     this.emitState(true);
-  }
-
-  private activateNode(nodeVis: NodeVisual): void {
-    this.audio.playDiscoveryChime(nodeVis.def.frequencyHz, nodeVis.def.chordRatios);
-    nodeVis.discovered = true;
-    this.discoveredIds.add(nodeVis.def.id);
-    this.clearActiveCards();
-    this.activeNode = nodeVis.def;
-    this.spawnBurst(nodeVis.def.position[0], nodeVis.def.position[1] + nodeVis.baseY, nodeVis.def.position[2], nodeVis.def.accentHex, 24);
-    this.checkFinale();
-    this.emitState(true);
-  }
-
-  private activateCharacter(charVis: CharacterVisual): void {
-    this.audio.playCharacterGreeting(charVis.def.greetingHz);
-    charVis.met = true;
-    charVis.pulseReact = 1.0;
-    this.metIds.add(charVis.def.id);
-    this.clearActiveCards();
-    this.activeChar = charVis.def;
-    this.spawnBurst(charVis.def.position[0], charVis.def.position[1] + 1.5, charVis.def.position[2], charVis.def.accentHex, 14);
-    this.checkFinale();
-    this.emitState(true);
-  }
-
-  private activateLectern(lv: LibraryLecternVisual): void {
-    this.audio.playBookOpen();
-    lv.opened = true;
-    lv.pulseReact = 1.0;
-    this.clearActiveCards();
-    this.activeLectern = lv.def;
-    this.spawnBurst(lv.def.position[0], lv.def.position[1] + lv.baseY, lv.def.position[2], lv.def.accentHex, 18);
-    this.emitState(true);
-  }
-
-  private activateArtifact(av: ArtifactVisual): void {
-    this.audio.playDiscoveryChime(av.def.frequencyHz, [1, 1.25, 1.5, 2]);
-    av.discovered = true;
-    av.pulseReact = 1.0;
-    this.artifactIds.add(av.def.id);
-    this.clearActiveCards();
-    this.activeArtifact = av.def;
-    this.spawnBurst(av.def.position[0], av.def.position[1] + av.baseY, av.def.position[2], av.def.accentHex, 22);
-    this.emitState(true);
-  }
-
-  private activateTech(tv: TechStationVisual): void {
-    this.discoveredTechIds.add(tv.def.id);
-    this.audio.playTechDialClick(tv.activeHz);
-    this.audio.setTechHum(tv.activeHz, 0.032 + tv.powerLevel * 0.04);
-    tv.pulseReact = 1.0;
-    this.clearActiveCards();
-    this.activeTech = tv.def;
-    this.spawnBurst(tv.def.position[0], tv.def.position[1] + 1.6, tv.def.position[2], tv.def.accentHex, 20);
-    this.emitState(true);
-  }
-
-  private checkFinale(): void {
-    if (this.finaleActive) return;
-    if (this.discoveredIds.size >= DISCOVERY_NODES.length && this.metIds.size >= 3) {
-      this.finaleActive = true;
-      this.audio.playFinaleHarmony();
-      this.emitAetherPulse();
-    }
-  }
-
-  private spawnBurst(x: number, y: number, z: number, colorHex: string, count = 20): void {
-    const col = _burstColor.set(colorHex);
-    let spawned = 0;
-    for (let i = 0; i < this.burstPool.length && spawned < count; i++) {
-      const p = this.burstPool[i];
-      if (p.life > 0) continue;
-      p.mesh.visible = true;
-      p.mesh.position.set(x, y, z);
-      const m = p.mesh.material as THREE.SpriteMaterial;
-      m.color.copy(col);
-      m.opacity = 0.92;
-      const s = 0.26 + Math.random() * 0.34;
-      p.mesh.scale.set(s, s, 1);
-
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.72;
-      const speed = 1.6 + Math.random() * 2.8;
-      p.vel.set(
-        Math.sin(phi) * Math.cos(theta) * speed,
-        Math.cos(phi) * speed * 0.72 + 0.65,
-        Math.sin(phi) * Math.sin(theta) * speed
-      );
-      p.maxLife = 1.3 + Math.random() * 0.85;
-      p.life = p.maxLife;
-      spawned++;
-    }
-  }
-
-  private tick = () => {
-    if (this.disposed) return;
-
-    const now = performance.now();
-    const rawDt = (now - this.lastTime) / 1000;
-    this.lastTime = now;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-    this.elapsed += dt;
-
-    this.updateWorldAnimations(dt);
-    this.updateAetherPulse(dt);
-
-    if (this.mode === 'title') {
-      this.updateTitleCamera();
-    } else {
-      this.updatePlaying(dt);
-    }
-
-    this.updateAtmosphere(dt);
-    this.updateBurstParticles(dt);
-
-    const gl = this.renderer.getContext();
-    if (!gl || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
-      return;
-    }
-
-    if (this.useComposer && this.composer) {
-      try {
-        this.composer.render();
-      } catch {
-        this.composer = null;
-        this.useComposer = false;
-        this.renderer.render(this.scene, this.camera);
-      }
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
-
-    if (this.isSoftwareGl) {
-      this.afterDraw(this.tick);
-    } else {
-      this.frameId = requestAnimationFrame(this.tick);
-    }
-  };
-
-  private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
-      return;
-    }
-    if (typeof gl.fenceSync !== 'function') {
-      this.frameId = window.setTimeout(cb, 80);
-      return;
-    }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (this.disposed) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
-      }
-    };
-    this.frameId = window.setTimeout(poll, 5);
-  }
-
-  private updateTitleCamera(): void {
-    const t = this.elapsed * 0.14;
-    const cx = Math.sin(t) * 2.2;
-    const cz = 13.8 + Math.cos(t * 0.65) * 0.45;
-    const cy = 1.65 + Math.sin(t * 0.5) * 0.1;
-    this.camera.position.set(cx, cy, cz);
-    _lookTarget.set(0, 1.32, 9.2);
-    this.camera.lookAt(_lookTarget);
-
-    if (this.playerAvatar) {
-      this.playerAvatar.group.visible = true;
-      this.playerAvatar.group.position.set(0, SURFACE_Y, 10.6);
-      this.playerAvatar.group.rotation.y = Math.sin(t * 0.5) * 0.25;
-      updatePlayerAvatar(this.playerAvatar, 0.016, this.elapsed, {
-        speed: 0,
-        isSprinting: false,
-        isGrounded: true,
-        forcePreview: 'idle',
-      });
-    }
-  }
-
-  private updatePlaying(dt: number): void {
-    if (this.transitionCooldown > 0) this.transitionCooldown -= dt;
-
-    if (this.enteringFromTitle) {
-      const hasInput =
-        this.keys.has('KeyW') ||
-        this.keys.has('KeyS') ||
-        this.keys.has('KeyA') ||
-        this.keys.has('KeyD') ||
-        this.keys.has('ArrowUp') ||
-        this.keys.has('ArrowDown') ||
-        this.keys.has('ArrowLeft') ||
-        this.keys.has('ArrowRight') ||
-        Math.abs(this.joystick.x) > 0.05 ||
-        Math.abs(this.joystick.y) > 0.05;
-
-      if (hasInput || this.isDragging || this.pointerLocked) {
-        this.enteringFromTitle = false;
-      } else {
-        this.enterProgress = Math.min(1, this.enterProgress + dt * 2.4);
-        const ease = 1 - Math.pow(1 - this.enterProgress, 3);
-        this.camera.position.lerp(this.playerPos, ease * 0.28 + 0.14);
-        this.camera.rotation.order = 'YXZ';
-        this.camera.rotation.y = THREE.MathUtils.damp(this.camera.rotation.y, this.yaw, 14, dt);
-        this.camera.rotation.x = THREE.MathUtils.damp(this.camera.rotation.x, this.pitch, 14, dt);
-        if (this.enterProgress >= 1) this.enteringFromTitle = false;
-      }
-    }
-
-    if (this.transitioning) {
-      this.transitionProgress = Math.min(1, this.transitionProgress + dt * 1.12);
-      const ease =
-        this.transitionProgress < 0.5
-          ? 4 * Math.pow(this.transitionProgress, 3)
-          : 1 - Math.pow(-2 * this.transitionProgress + 2, 3) / 2;
-
-      const midPeak = Math.sin(this.transitionProgress * Math.PI);
-      this.veilFlash = Math.pow(midPeak, 1.8) * 0.9;
-
-      if (this.transitionProgress >= 0.5 && this.realm !== this.transitionTargetRealm) {
-        this.realm = this.transitionTargetRealm;
-        this.playerPos.copy(this.transitionTo);
-        this.yaw = this.targetYaw;
-        this.pitch = this.targetPitch;
-        this.syncRealmVisibility();
-      } else if (
-        this.transitionProgress < 0.5 &&
-        (this.realm === 'surface' || this.realm === 'hidden') &&
-        (this.transitionTargetRealm === 'surface' || this.transitionTargetRealm === 'hidden')
-      ) {
-        this.playerPos.lerpVectors(this.transitionFrom, this.transitionTo, ease);
-      }
-
-      this.realmBlend = this.transitionTargetRealm === 'hidden' ? ease : this.realm === 'hidden' ? 1 - ease : 0;
-      this.audio.setRealmBlend(this.realmBlend);
-
-      this.camera.position.copy(this.playerPos);
-      this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.set(this.pitch, this.yaw, 0);
-
-      if (this.transitionProgress >= 1) {
-        this.transitioning = false;
-        this.realm = this.transitionTargetRealm;
-        this.playerPos.copy(this.transitionTo);
-        this.veilFlash = 0;
-        this.transitionCooldown = 1.4;
-        this.syncRealmVisibility();
-        this.audio.setRealm(this.realm);
-        this.emitState(true);
-      } else {
-        this.emitState(false);
-      }
-      return;
-    }
-
-    this.veilFlash = THREE.MathUtils.damp(this.veilFlash, 0, 7, dt);
-    if (!this.pointerLocked) {
-      this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 34, dt);
-      this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 34, dt);
-    }
-
-    // Poll Web Gamepad API for ultra-responsive console controller support
-    let gpForward = 0;
-    let gpRight = 0;
-    let gpSprint = false;
-    try {
-      const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
-      const pad = pads.find((p) => p && p.connected);
-      if (pad) {
-        if (!this.gamepadConnected) {
-          this.gamepadConnected = true;
-          this.emitState(true);
-        }
-        const dead = (v: number) => (Math.abs(v) < 0.14 ? 0 : Math.sign(v) * Math.pow((Math.abs(v) - 0.14) / 0.86, 1.35));
-        gpRight = dead(pad.axes[0] || 0);
-        gpForward = -dead(pad.axes[1] || 0);
-        const lookX = dead(pad.axes[2] || 0);
-        const lookY = dead(pad.axes[3] || 0);
-        if (Math.abs(lookX) > 0 || Math.abs(lookY) > 0) {
-          if (this.enteringFromTitle) this.enteringFromTitle = false;
-          const ySign = this.invertY ? -1 : 1;
-          this.targetYaw -= lookX * 2.4 * this.lookSensitivity * dt;
-          this.targetPitch = Math.max(
-            -0.68,
-            Math.min(0.75, this.targetPitch - lookY * 1.9 * this.lookSensitivity * ySign * dt)
-          );
-        }
-        gpSprint = Boolean(pad.buttons[7]?.pressed || pad.buttons[10]?.pressed); // RT / R2 or L3
-
-        const pressed = (idx: number) => {
-          const down = Boolean(pad.buttons[idx]?.pressed);
-          const was = Boolean(this.prevGamepadButtons[idx]);
-          this.prevGamepadButtons[idx] = down;
-          return down && !was;
-        };
-        if (pressed(0)) {
-          if (!this.hasActiveCard()) this.interactNearby();
-        }
-        if (pressed(1)) {
-          if (this.hasActiveCard()) this.closeOverlay();
-          else if (this.sittingAtFire) this.standFromCampfire();
-        }
-        if (pressed(2)) {
-          this.emitAetherPulse();
-        }
-        if (pressed(3)) {
-          const next =
-            this.cameraMode === 'first-person'
-              ? 'cinematic'
-              : this.cameraMode === 'cinematic'
-                ? 'overview'
-                : 'first-person';
-          this.setCameraMode(next);
-        }
-      }
-    } catch {
-      // Gamepad API blocked in sandbox
-    }
-
-    let inputForward = -this.joystick.y + gpForward;
-    let inputRight = this.joystick.x + gpRight;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inputRight -= 1;
-
-    if (this.sittingAtFire) {
-      // Pressing WASD while seated stands cleanly back up
-      if (Math.abs(inputForward) > 0.2 || Math.abs(inputRight) > 0.2) {
-        this.standFromCampfire();
-      } else {
-        this.playerPos.x = THREE.MathUtils.damp(this.playerPos.x, CAMPFIRE_SEAT_POS[0], 9, dt);
-        this.playerPos.y = THREE.MathUtils.damp(
-          this.playerPos.y,
-          CAMPFIRE_SEAT_POS[1] + Math.sin(this.elapsed * 1.4) * 0.012,
-          9,
-          dt
-        );
-        this.playerPos.z = THREE.MathUtils.damp(this.playerPos.z, CAMPFIRE_SEAT_POS[2], 9, dt);
-        this.camera.position.copy(this.playerPos);
-        this.camera.rotation.order = 'YXZ';
-        this.camera.rotation.set(this.pitch, this.yaw, 0);
-        return;
-      }
-    }
-
-    _fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
-    _right.crossVectors(_fwd, _up).normalize();
-    _move.set(0, 0, 0).addScaledVector(_fwd, inputForward).addScaledVector(_right, inputRight);
-    if (_move.lengthSq() > 1) _move.normalize();
-
-    const isSprinting =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || gpSprint || this.touchSprint) &&
-      _move.lengthSq() > 0.05;
-    const moveSpeed = isSprinting ? 10.2 : 6.1;
-    const dampRate = _move.lengthSq() > 0.02 ? 18.0 : 14.0;
-
-    this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _move.x * moveSpeed, dampRate, dt);
-    this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _move.z * moveSpeed, dampRate, dt);
-
-    this.playerPos.x += this.playerVel.x * dt;
-    this.playerPos.z += this.playerVel.z * dt;
-
-    // Smooth NPC collision push-out so player glides cleanly around characters
-    for (const c of this.world.characters) {
-      if (c.def.realm !== this.realm) continue;
-      const dx = this.playerPos.x - c.def.position[0];
-      const dz = this.playerPos.z - c.def.position[2];
-      const d = Math.hypot(dx, dz);
-      const minDist = 0.78;
-      if (d > 0.001 && d < minDist) {
-        const push = (minDist - d) / d;
-        this.playerPos.x += dx * push;
-        this.playerPos.z += dz * push;
-      }
-    }
-
-    // Responsive smooth FOV boost while sprinting
-    const targetFov = isSprinting ? 62.5 : 58;
-    if (Math.abs(this.currentFov - targetFov) > 0.05) {
-      this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 7, dt);
-      this.camera.fov = this.currentFov;
-      this.camera.updateProjectionMatrix();
-    }
-
-    const speedMag = Math.hypot(this.playerVel.x, this.playerVel.z);
-    const meta = REALM_META[this.realm];
-    const groundY = meta.floorY;
-
-    // Real vertical velocity, gravity & landing cushion
-    if (!this.isGrounded || this.jumpOffset > 0 || this.verticalVel > 0) {
-      this.verticalVel -= 18.5 * dt;
-      this.jumpOffset += this.verticalVel * dt;
-      if (this.jumpOffset <= 0) {
-        this.jumpOffset = 0;
-        if (this.verticalVel < -2.5) {
-          this.audio.playFootstep(
-            this.realm === 'beyondIce' ? 'ice' : this.realm === 'surface' ? 'stone' : 'grass',
-            false
-          );
-        }
-        this.verticalVel = 0;
-        this.isGrounded = true;
-      }
-    }
-
-    const bob =
-      this.isGrounded
-        ? Math.sin(this.elapsed * (isSprinting ? 10.5 : 7.8)) * Math.min(1, speedMag / 5.5) * 0.036
-        : 0;
-    this.playerPos.y = groundY + 1.72 + this.jumpOffset + bob;
-
-    const pDist = Math.hypot(this.playerPos.x, this.playerPos.z);
-
-    // Sync realistic footsteps to actual stride distance & surface material
-    if (this.isGrounded && speedMag > 0.45 && !this.sittingAtFire) {
-      this.strideAccum += speedMag * dt;
-      const strideLen = isSprinting ? 1.52 : 1.75;
-      if (this.strideAccum >= strideLen) {
-        this.strideAccum -= strideLen;
-        let surface: FootstepSurface = 'stone';
-        if (this.realm === 'beyondIce') {
-          surface = pDist < 17.5 ? 'wood' : 'ice';
-        } else if (this.realm === 'surface') {
-          surface = pDist < 19.6 ? 'stone' : 'grass';
-        } else if (this.realm === 'lemuria') {
-          surface = pDist < 11.2 ? 'stone' : 'grass';
-        }
-        this.audio.playFootstep(surface, isSprinting);
-      }
-    } else {
-      this.strideAccum = 0.6;
-    }
-
-    if (this.realm === 'surface') {
-      const dist = pDist;
-      if (dist > meta.maxRadius) {
-        const s = meta.maxRadius / dist;
-        this.playerPos.x *= s;
-        this.playerPos.z *= s;
-      }
-      const onCauseway = Math.abs(this.playerPos.x) < 1.35 && this.playerPos.z > -6.4 && this.playerPos.z < 6.4;
-      if (!onCauseway && dist < 6.25 && dist > 0.001) {
-        const push = 6.25 / dist;
-        this.playerPos.x *= push;
-        this.playerPos.z *= push;
-      }
-
-      const fireDist = Math.hypot(this.playerPos.x - CAMPFIRE_POS[0], this.playerPos.z - CAMPFIRE_POS[2]);
-      const nextNearFire = fireDist < 4.2;
-      if (nextNearFire !== this.nearCampfire) {
-        this.nearCampfire = nextNearFire;
-        this.emitState(true);
-      }
-
-      const timeDist = Math.hypot(this.playerPos.x - TIME_MACHINE_POS[0], this.playerPos.z - TIME_MACHINE_POS[2]);
-      const nextNearTime = timeDist < 4.1;
-      const guestDist = Math.hypot(
-        this.playerPos.x - (TIME_MACHINE_POS[0] - 2.1),
-        this.playerPos.z - (TIME_MACHINE_POS[2] + 0.95)
-      );
-      const nextNearGuest = Boolean(this.summonedGuest) && guestDist < 4.2;
-      if (nextNearTime !== this.nearTimeMachine || nextNearGuest !== this.nearTimeGuest) {
-        this.nearTimeMachine = nextNearTime;
-        this.nearTimeGuest = nextNearGuest;
-        this.emitState(true);
-      }
-
-      this.audio.setEnvironmentMix({
-        outdoor: 1.0,
-        fireNear: Math.max(0, Math.min(1, 1 - fireDist / 12)),
-        waterNear: Math.max(0, Math.min(1, 1 - Math.abs(dist - 6.5) / 8)),
-      });
-
-      const nearArch = Math.abs(this.playerPos.x) < 2.25 && this.playerPos.z < ARCHWAY_Z + 3.2;
-      if (nearArch !== this.nearArchway) {
-        this.nearArchway = nearArch;
-        this.emitState(true);
-      }
-      if (this.transitionCooldown <= 0 && Math.abs(this.playerPos.x) < 2.05 && this.playerPos.z < ARCHWAY_Z + 0.65) {
-        this.beginRealmTransition('hidden');
-        return;
-      }
-    } else if (this.realm === 'hidden') {
-      if (this.nearCampfire || this.nearTimeMachine || this.nearTimeGuest) {
-        this.nearCampfire = false;
-        this.nearTimeMachine = false;
-        this.nearTimeGuest = false;
-        this.emitState(true);
-      }
-      this.audio.setEnvironmentMix({ outdoor: 0, fireNear: 0, waterNear: 0.55 });
-      const dist = pDist;
-      if (dist > meta.maxRadius) {
-        const s = meta.maxRadius / dist;
-        this.playerPos.x *= s;
-        this.playerPos.z *= s;
-      }
-      const nearRet = Math.abs(this.playerPos.x) < 2.0 && this.playerPos.z < -11.4;
-      if (nearRet !== this.nearArchway) {
-        this.nearArchway = nearRet;
-        this.emitState(true);
-      }
-      if (this.transitionCooldown <= 0 && Math.abs(this.playerPos.x) < 1.7 && this.playerPos.z < -13.15) {
-        this.beginRealmTransition('surface');
-        return;
-      }
-    } else {
-      if (this.nearCampfire || this.nearTimeMachine || this.nearTimeGuest) {
-        this.nearCampfire = false;
-        this.nearTimeMachine = false;
-        this.nearTimeGuest = false;
-        this.emitState(true);
-      }
-      this.audio.setEnvironmentMix({
-        outdoor: this.realm === 'beyondIce' ? 0.35 : 0.85,
-        fireNear: 0,
-        waterNear: this.realm === 'atlantis' || this.realm === 'lemuria' ? 0.72 : 0.28,
-      });
-      const dist = pDist;
-      if (dist > meta.maxRadius) {
-        const s = meta.maxRadius / dist;
-        this.playerPos.x *= s;
-        this.playerPos.z *= s;
-      }
-      if (this.nearArchway) {
-        this.nearArchway = false;
-        this.emitState(true);
-      }
-    }
-
-    // Sync customized 3D player avatar with live physics, locomotion, wind hair & camera mode
-    const turnRate = Math.max(-2, Math.min(2, (this.yaw - this.prevYaw) / Math.max(dt, 0.001)));
-    this.prevYaw = this.yaw;
-    if (this.playerAvatar) {
-      this.playerAvatar.group.visible = this.cameraMode !== 'first-person' && !this.sittingAtFire;
-      this.playerAvatar.group.position.set(
-        this.playerPos.x,
-        groundY + this.jumpOffset,
-        this.playerPos.z
-      );
-      this.playerAvatar.group.rotation.y = this.yaw + Math.PI;
-      updatePlayerAvatar(this.playerAvatar, dt, this.elapsed, {
-        speed: speedMag,
-        isSprinting,
-        isGrounded: this.isGrounded,
-        verticalVel: this.verticalVel,
-        turnRate,
-      });
-    }
-
-    if (this.cameraMode === 'first-person' || this.sittingAtFire) {
-      this.camera.position.copy(this.playerPos);
-      this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.set(this.pitch, this.yaw, 0);
-    } else if (this.cameraMode === 'cinematic') {
-      const camDist = 3.2;
-      const camHeight = 0.85;
-      const cx = this.playerPos.x + Math.sin(this.yaw) * camDist;
-      const cz = this.playerPos.z + Math.cos(this.yaw) * camDist;
-      const cy = this.playerPos.y + camHeight;
-      this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(this.playerPos.x, this.playerPos.y - 0.15, this.playerPos.z);
-    } else {
-      const cx = this.playerPos.x;
-      const cy = this.playerPos.y + 8.2;
-      const cz = this.playerPos.z + 9.0;
-      this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(this.playerPos.x, this.playerPos.y - 0.3, this.playerPos.z);
-    }
-
-    // Proximity Detection for Characters, Tech, Artifacts, Lecterns, and Records
-    let closestChar: CharacterVisual | null = null;
-    let bestCharD = 4.6;
-    for (const c of this.world.characters) {
-      if (c.def.realm !== this.realm) continue;
-      const d = Math.hypot(this.playerPos.x - c.def.position[0], this.playerPos.z - c.def.position[2]);
-      if (d < bestCharD) {
-        bestCharD = d;
-        closestChar = c;
-      }
-    }
-
-    let closestTech: TechStationVisual | null = null;
-    let bestTechD = 4.4;
-    for (const t of this.world.techStations) {
-      if (t.def.realm !== this.realm) continue;
-      const d = Math.hypot(this.playerPos.x - t.def.position[0], this.playerPos.z - t.def.position[2]);
-      if (d < bestTechD) {
-        bestTechD = d;
-        closestTech = t;
-      }
-    }
-
-    let closestArtifact: ArtifactVisual | null = null;
-    let bestArtD = 4.6;
-    for (const a of this.world.artifacts) {
-      if (a.def.realm !== this.realm) continue;
-      const d = Math.hypot(this.playerPos.x - a.def.position[0], this.playerPos.z - a.def.position[2]);
-      if (d < bestArtD) {
-        bestArtD = d;
-        closestArtifact = a;
-      }
-    }
-
-    let closestLectern: LibraryLecternVisual | null = null;
-    let bestLecternD = 4.4;
-    for (const l of this.world.lecterns) {
-      if (l.def.realm !== this.realm) continue;
-      const d = Math.hypot(this.playerPos.x - l.def.position[0], this.playerPos.z - l.def.position[2]);
-      if (d < bestLecternD) {
-        bestLecternD = d;
-        closestLectern = l;
-      }
-    }
-
-    let closestNode: NodeVisual | null = null;
-    let bestNodeD = 4.5;
-    for (const n of this.world.nodes) {
-      if (n.def.realm !== this.realm) continue;
-      const d = Math.hypot(this.playerPos.x - n.def.position[0], this.playerPos.z - n.def.position[2]);
-      if (d < bestNodeD) {
-        bestNodeD = d;
-        closestNode = n;
-      }
-    }
-
-    if (
-      closestChar !== this.nearbyChar ||
-      closestTech !== this.nearbyTech ||
-      closestArtifact !== this.nearbyArtifact ||
-      closestNode !== this.nearbyNode ||
-      closestLectern !== this.nearbyLectern
-    ) {
-      this.nearbyChar = closestChar;
-      this.nearbyTech = closestTech;
-      this.nearbyArtifact = closestArtifact;
-      this.nearbyNode = closestNode;
-      this.nearbyLectern = closestLectern;
-      this.emitState(true);
-    }
-  }
-
-  private updateAetherPulse(dt: number): void {
-    this.pulseBoost = THREE.MathUtils.damp(this.pulseBoost, this.finaleActive ? 0.65 : 0, 2.2, dt);
-
-    if (!this.pulseActive) return;
-    this.pulseRadius += dt * 11.5;
-    const maxR = 22;
-    const t = this.pulseRadius / maxR;
-
-    if (t >= 1) {
-      this.pulseActive = false;
-      this.pulseRing.visible = false;
-      this.pulseDome.visible = false;
-      return;
-    }
-
-    const fade = Math.sin(t * Math.PI) * (1 - t * 0.65);
-    this.pulseRing.scale.setScalar(this.pulseRadius);
-    (this.pulseRing.material as THREE.MeshBasicMaterial).opacity = fade * 0.85;
-
-    this.pulseDome.scale.set(this.pulseRadius, this.pulseRadius * 0.36, this.pulseRadius);
-    (this.pulseDome.material as THREE.MeshBasicMaterial).opacity = fade * 0.16;
-
-    for (const n of this.world.nodes) {
-      if (n.def.realm !== this.realm) continue;
-      const d = Math.hypot(n.def.position[0] - this.pulseOrigin.x, n.def.position[2] - this.pulseOrigin.z);
-      if (Math.abs(d - this.pulseRadius) < 1.8) n.pulseReact = 1.0;
-    }
-    for (const c of this.world.characters) {
-      if (c.def.realm !== this.realm) continue;
-      const d = Math.hypot(c.def.position[0] - this.pulseOrigin.x, c.def.position[2] - this.pulseOrigin.z);
-      if (Math.abs(d - this.pulseRadius) < 1.8) c.pulseReact = 1.0;
-    }
-    for (const t of this.world.techStations) {
-      if (t.def.realm !== this.realm) continue;
-      const d = Math.hypot(t.def.position[0] - this.pulseOrigin.x, t.def.position[2] - this.pulseOrigin.z);
-      if (Math.abs(d - this.pulseRadius) < 1.8) t.pulseReact = 1.0;
-    }
-  }
-
-  private updateWorldAnimations(dt: number): void {
-    const t = this.elapsed;
-
-    if (this.finaleActive) {
-      this.finaleIntensity = THREE.MathUtils.damp(this.finaleIntensity, 1, 1.2, dt);
-    }
-
-    for (const w of this.world.waterUniforms) w.uTime.value = t;
-    for (const a of this.world.aetherUniforms) {
-      a.uTime.value = t;
-      a.uBoost.value = this.pulseBoost + this.finaleIntensity * 0.8;
-    }
-    const skyMat = this.skyDome.material as THREE.ShaderMaterial;
-    if (skyMat?.uniforms?.uTime) skyMat.uniforms.uTime.value = t;
-
-    // 3D drifting parallax cumulus clouds moving across outdoor realms
-    if (this.cloudGroup && this.cloudGroup.visible) {
-      for (const c of this.driftingClouds) {
-        const span2 = c.span * 2;
-        const rawX = c.baseX + t * c.speed;
-        const wrappedX = ((((rawX + c.span) % span2) + span2) % span2) - c.span;
-        c.group.position.set(wrappedX, c.baseY + Math.sin(t * 0.12 + c.baseZ * 0.05) * 0.85, c.baseZ);
-      }
-    }
-
-    this.world.veilUniforms.uTime.value = t;
-    this.world.veilUniforms.uIntensity.value = 1 + this.finaleIntensity * 0.5;
-    this.world.campfireUniforms.uTime.value = t;
-    this.world.campfireLight.intensity = 9.5 + Math.sin(t * 9.5) * 1.4 + Math.cos(t * 15.2) * 0.8;
-    if (this.realm === 'beyondIce') {
-      for (const prop of this.world.propellers) {
-        prop.rotation.z += dt * 22.0;
-      }
-    }
-    for (const s of this.world.swayUniforms) s.uTime.value = t;
-    for (const p of this.world.propUniforms) p.uTime.value = t;
-
-    // Living wildlife: soaring birds, meadow butterflies, swimming koi fish
-    for (const w of this.world.wildlife) {
-      if (w.realm !== this.realm) continue;
-      if (w.kind === 'bird') {
-        const ang = t * w.speed + w.phase;
-        const nextX = w.center.x + Math.cos(ang) * w.radius;
-        const nextZ = w.center.z + Math.sin(ang) * w.radius;
-        const nextY = w.baseY + Math.sin(t * 0.65 + w.phase) * 1.35 + Math.cos(ang * 2.0) * 0.55;
-        w.group.position.set(nextX, nextY, nextZ);
-        w.group.rotation.y = -ang;
-        // Natural banking lean into circular thermal glide + subtle pitch during climbs
-        const pitchSlope = Math.cos(t * 0.65 + w.phase) * 0.09;
-        w.group.rotation.x = -pitchSlope;
-        w.group.rotation.z = 0.24 + Math.sin(t * 0.8 + w.phase) * 0.07;
-        const glideCycle = Math.sin(t * 0.72 + w.phase);
-        const flapAmp = glideCycle > 0.05 ? Math.sin(t * 7.2 + w.phase) * 0.56 : 0.1 + Math.sin(t * 1.4 + w.phase) * 0.06;
-        if (w.wingL) w.wingL.rotation.z = flapAmp;
-        if (w.wingR) w.wingR.rotation.z = -flapAmp;
-        if (w.tail) w.tail.rotation.x = Math.sin(t * 1.9 + w.phase) * 0.08;
-      } else if (w.kind === 'butterfly') {
-        const ang = t * w.speed + w.phase;
-        w.group.position.set(
-          w.center.x + Math.cos(ang) * w.radius + Math.sin(ang * 2.3) * 0.45,
-          w.baseY + Math.sin(t * 2.8 + w.phase) * 0.28,
-          w.center.z + Math.sin(ang * 1.4) * w.radius
-        );
-        w.group.rotation.y = -ang + Math.PI * 0.5;
-        const flutter = Math.sin(t * 16.0 + w.phase) * 0.72;
-        if (w.wingL) w.wingL.rotation.z = flutter;
-        if (w.wingR) w.wingR.rotation.z = -flutter;
-      } else if (w.kind === 'koi') {
-        const ang = t * w.speed + w.phase;
-        w.group.position.set(
-          w.center.x + Math.cos(ang) * w.radius,
-          w.baseY + Math.sin(t * 1.8 + w.phase) * 0.02,
-          w.center.z + Math.sin(ang) * w.radius
-        );
-        w.group.rotation.y = -ang;
-        if (w.tail) w.tail.rotation.y = Math.sin(t * 6.5 + w.phase) * 0.34;
-      }
-    }
-
-    this.world.mandalaMat.emissiveIntensity =
-      1.25 + Math.sin(t * 0.85) * 0.25 + this.pulseBoost * 0.65 + this.finaleIntensity * 0.9;
-
-    for (const c of this.world.floatingCrystals) {
-      c.group.position.y = c.baseY + Math.sin(t * c.speed + c.phase) * c.amp;
-      c.group.rotation.y += c.rotSpeed * dt;
-    }
-    for (const fo of this.world.extraFloatingOrbs) {
-      fo.obj.position.y = fo.baseY + Math.sin(t * fo.speed + fo.phase) * fo.amp;
-      fo.obj.rotation.y += 0.35 * dt;
-    }
-    for (const sg of this.world.hoveringScrolls) {
-      const baseY = sg.userData.baseY as number;
-      const phase = sg.userData.phase as number;
-      sg.position.y = baseY + Math.sin(t * 1.15 + phase) * 0.14;
-      sg.rotation.y += Math.sin(t * 0.5 + phase) * 0.002;
-    }
-
-    this.world.surfaceDust.visible = false;
-    this.world.hiddenDust.visible = false;
-    this.world.extraDustClouds.forEach((d) => {
-      d.visible = false;
-    });
-    this.world.archPortalLight.intensity = 7.8 + Math.sin(t * 1.4) * 1.6 + this.finaleIntensity * 6;
-
-    // Interactive Tech Stations (GLSL standing-wave shader + spinning brass gimbals + mastery light pillar)
-    let closestHumGain = 0;
-    let closestHumHz = 432;
-    for (const ts of this.world.techStations) {
-      if (ts.def.realm !== this.realm) continue;
-      ts.pulseReact = THREE.MathUtils.damp(ts.pulseReact, 0, 2.4, dt);
-      ts.holoUniforms.uTime.value = t;
-      ts.holoUniforms.uPower.value = THREE.MathUtils.damp(
-        ts.holoUniforms.uPower.value,
-        ts.powerLevel + ts.pulseReact * 0.45,
-        4.0,
-        dt
-      );
-      ts.holoUniforms.uMastered.value = THREE.MathUtils.damp(
-        ts.holoUniforms.uMastered.value,
-        ts.mastered ? 1.0 : 0.0,
-        2.5,
-        dt
-      );
-      const freqRatio = (ts.activeHz / 432) * (ts.mastered ? 1.25 : 1.0);
-      ts.gimbalOuter.rotation.y = t * 0.65 * freqRatio;
-      ts.gimbalOuter.rotation.x = Math.sin(t * 0.5) * 0.55;
-      ts.gimbalInner.rotation.z = -t * 0.9 * freqRatio;
-      ts.gimbalInner.rotation.y = Math.cos(t * 0.6) * 0.45;
-      ts.coreOrb.rotation.y = t * 1.15 * freqRatio;
-      ts.coreOrb.position.y = 1.72 + Math.sin(t * 2.1) * (ts.mastered ? 0.1 : 0.05);
-
-      const beamAlpha = ts.mastered ? 0.24 + Math.sin(t * 2.4) * 0.04 : ts.pulseReact * 0.22;
-      if (beamAlpha > 0.01) {
-        ts.energyBeam.visible = true;
-        const bMat = ts.energyBeam.material as THREE.MeshBasicMaterial;
-        bMat.opacity = beamAlpha;
-        bMat.color.set(ts.mastered ? '#ffe4a0' : ts.def.accentHex);
-      } else {
-        ts.energyBeam.visible = false;
-      }
-
-      const isNear = this.nearbyTech === ts;
-      const haloScale = 2.4 + (ts.mastered ? 1.2 : 0) + ts.pulseReact * 0.8 + (isNear ? 0.4 : 0);
-      ts.halo.scale.set(haloScale, haloScale, 1);
-      (ts.halo.material as THREE.SpriteMaterial).opacity =
-        0.48 + (ts.mastered ? 0.3 : 0) + (isNear ? 0.22 : 0) + ts.pulseReact * 0.24;
-
-      // Subtle continuous spatial hum when near or actively tuning this tech station
-      const dist = Math.hypot(this.playerPos.x - ts.def.position[0], this.playerPos.z - ts.def.position[2]);
-      if (dist < 11.5 || this.activeTech?.id === ts.def.id) {
-        const prox = this.activeTech?.id === ts.def.id ? 1.0 : Math.max(0, 1 - dist / 11.5);
-        const level = prox * (ts.mastered ? 0.062 : 0.036);
-        if (level > closestHumGain) {
-          closestHumGain = level;
-          closestHumHz = ts.activeHz;
-        }
-      }
-    }
-    this.audio.setTechHum(closestHumHz, closestHumGain);
-
-    // Wall Murals, Carvings & Hidden Treasures
-    for (const av of this.world.artifacts) {
-      if (av.def.realm !== this.realm) continue;
-      av.pulseReact = THREE.MathUtils.damp(av.pulseReact, 0, 2.5, dt);
-      if (av.def.kind === 'treasure') {
-        av.focalMesh.rotation.y = t * 0.65 + av.phase;
-        av.focalMesh.position.y = 1.62 + Math.sin(t * 1.5 + av.phase) * 0.06;
-      }
-      const isNear = this.nearbyArtifact === av;
-      (av.halo.material as THREE.SpriteMaterial).opacity = 0.36 + (isNear ? 0.38 : 0) + av.pulseReact * 0.3;
-    }
-
-    // Interactive Library Lecterns
-    for (const lv of this.world.lecterns) {
-      if (lv.def.realm !== this.realm) continue;
-      lv.pulseReact = THREE.MathUtils.damp(lv.pulseReact, 0, 2.5, dt);
-      const bob = Math.sin(t * 1.45 + lv.phase) * 0.08;
-      lv.scrollMesh.position.y = lv.baseY + bob;
-      lv.scrollMesh.rotation.y = t * 0.42 + lv.phase;
-      lv.ringMesh.position.y = lv.baseY + bob;
-      lv.ringMesh.rotation.z = t * 0.36;
-      const isNear = this.nearbyLectern === lv;
-      (lv.halo.material as THREE.SpriteMaterial).opacity = 0.45 + (isNear ? 0.32 : 0) + lv.pulseReact * 0.28;
-    }
-
-    // Animated Background Disciples, Shaolin Martial Artists & Tech Operators
-    for (const bg of this.world.backgroundNpcs) {
-      if (bg.realm !== this.realm) continue;
-      const p = bg.phase;
-      if (bg.roleAction === 'kata') {
-        // Coordinated slow Shaolin Tai-Chi / Kung-Fu flowing form
-        bg.torso.rotation.y = Math.sin(t * 0.75 + p) * 0.28;
-        bg.torso.position.y = Math.sin(t * 1.5 + p) * 0.04;
-        bg.leftArm.rotation.x = -0.35 + Math.sin(t * 1.5 + p) * 0.48;
-        bg.leftArm.rotation.z = -0.25 + Math.cos(t * 0.75 + p) * 0.22;
-        bg.rightArm.rotation.x = -0.35 + Math.cos(t * 1.5 + p) * 0.48;
-        bg.rightArm.rotation.z = 0.25 - Math.sin(t * 0.75 + p) * 0.22;
-      } else if (bg.roleAction === 'operateTech') {
-        // Engineers / Scribes gently gesturing over glowing consoles
-        bg.torso.position.y = Math.sin(t * 1.2 + p) * 0.015;
-        bg.leftArm.rotation.x = -0.4 + Math.sin(t * 1.8 + p) * 0.18;
-        bg.rightArm.rotation.x = -0.4 + Math.cos(t * 2.1 + p) * 0.22;
-        bg.headGroup.rotation.y = Math.sin(t * 0.9 + p) * 0.16;
-      } else {
-        // Botanical healers tending flora/crystals
-        bg.torso.position.y = Math.sin(t * 1.1 + p) * 0.018;
-        bg.rightArm.rotation.x = -0.25 + Math.sin(t * 1.3 + p) * 0.25;
-        bg.headGroup.rotation.y = Math.sin(t * 0.6 + p) * 0.2;
-      }
-    }
-
-    // All 27 Principal Characters: Gaze Tracking, Conversational Arm Gestures & Auras
-    for (const ch of this.world.characters) {
-      if (ch.def.realm !== this.realm) continue;
-      ch.pulseReact = THREE.MathUtils.damp(ch.pulseReact, 0, 2.5, dt);
-      const isNear = this.nearbyChar === ch || this.activeChar === ch.def;
-      ch.bodyGroup.position.y = Math.sin(t * 1.35 + ch.phase) * 0.022;
-      ch.bodyGroup.rotation.z = Math.sin(t * 0.8 + ch.phase) * 0.012;
-
-      // Smooth anatomical head-tracking toward traveler when nearby!
-      const dx = this.playerPos.x - ch.def.position[0];
-      const dz = this.playerPos.z - ch.def.position[2];
-      const dist = Math.hypot(dx, dz);
-      let desiredHeadYaw = Math.sin(t * 0.45 + ch.phase) * 0.08;
-      if (dist < 8.5) {
-        const angleToPlayer = Math.atan2(dx, dz) - ch.def.rotationY;
-        const wrapped = Math.atan2(Math.sin(angleToPlayer), Math.cos(angleToPlayer));
-        desiredHeadYaw = THREE.MathUtils.clamp(wrapped, -0.78, 0.78);
-      }
-      ch.headGroup.rotation.y = THREE.MathUtils.damp(ch.headGroup.rotation.y, desiredHeadYaw, 5.5, dt);
-      ch.headGroup.rotation.x = THREE.MathUtils.damp(
-        ch.headGroup.rotation.x,
-        isNear ? -0.04 + Math.sin(t * 1.8) * 0.03 : 0,
-        4.5,
-        dt
-      );
-
-      // Gentle expressive hand gesture when speaking or welcoming
-      const targetArmX = isNear ? -0.22 + Math.sin(t * 2.2 + ch.phase) * 0.14 : Math.sin(t * 0.9 + ch.phase) * 0.05;
-      ch.rightArm.rotation.x = THREE.MathUtils.damp(ch.rightArm.rotation.x, targetArmX, 5, dt);
-      ch.leftArm.rotation.x = THREE.MathUtils.damp(ch.leftArm.rotation.x, Math.cos(t * 0.9 + ch.phase) * 0.05, 5, dt);
-
-      // Lifelike periodic eyelid blinking
-      const blinkCycle = (t * 0.28 + ch.phase * 0.73) % 1;
-      const blinkAmt = blinkCycle > 0.94 ? Math.sin(((blinkCycle - 0.94) / 0.06) * Math.PI) : 0;
-      for (const lid of ch.eyelids) {
-        lid.rotation.x = -0.35 + blinkAmt * 0.9;
-      }
-
-      ch.haloRings.forEach((r, idx) => {
-        r.rotation.y = t * (idx % 2 === 0 ? 0.38 : -0.32) + idx;
-        if (ch.def.visualStyle === 'unaging') {
-          r.rotation.z = t * (idx === 0 ? 0.45 : -0.45);
-        }
-      });
-      if (ch.glowOrb) ch.glowOrb.rotation.y = t * 0.72;
-      if (ch.threadPoints) {
-        ch.threadPoints.rotation.y = t * 0.24;
-        ch.threadPoints.position.y = Math.sin(t * 1.2 + ch.phase) * 0.08;
-      }
-
-      ch.auraSprite.visible = false;
-    }
-
-    // Chronos Time Machine Astrolabe Gimbal & Summoned Visitor
-    if (this.realm === 'surface') {
-      const spinBoost = this.nearTimeMachine || this.activeTimeGuest ? 1.8 : 1.0;
-      const [r0, r1, r2] = this.world.timeMachineRings;
-      if (r0) r0.rotation.y = t * 0.42 * spinBoost;
-      if (r1) {
-        r1.rotation.x = t * 0.65 * spinBoost;
-        r1.rotation.z = Math.sin(t * 0.5) * 0.4;
-      }
-      if (r2) {
-        r2.rotation.y = -t * 0.9 * spinBoost;
-        r2.rotation.z = t * 0.55 * spinBoost;
-      }
-      this.world.timeMachineCore.rotation.y = t * 1.1;
-      this.world.timeMachineCore.position.y = 2.05 + Math.sin(t * 1.8) * 0.08;
-
-      const tg = this.world.timeGuest;
-      if (tg.group.visible) {
-        tg.pulseReact = THREE.MathUtils.damp(tg.pulseReact, 0, 2.5, dt);
-        tg.bodyGroup.position.y = Math.sin(t * 1.35) * 0.022;
-        tg.chronoRing.rotation.z = t * 0.52;
-        tg.chronoRing.rotation.y = -t * 0.34;
-        const dx = this.playerPos.x - tg.group.position.x;
-        const dz = this.playerPos.z - tg.group.position.z;
-        const dist = Math.hypot(dx, dz);
-        let desiredHeadYaw = Math.sin(t * 0.5) * 0.12;
-        if (dist < 8.5) {
-          const angleToPlayer = Math.atan2(dx, dz) - tg.group.rotation.y;
-          desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(angleToPlayer), Math.cos(angleToPlayer)), -0.78, 0.78);
-        }
-        tg.headGroup.rotation.y = THREE.MathUtils.damp(tg.headGroup.rotation.y, desiredHeadYaw, 5.5, dt);
-        const speaking = Boolean(this.activeTimeGuest) || this.nearTimeGuest;
-        tg.rightArm.rotation.x = THREE.MathUtils.damp(
-          tg.rightArm.rotation.x,
-          speaking ? -0.24 + Math.sin(t * 2.4) * 0.15 : Math.sin(t * 0.9) * 0.05,
-          5,
-          dt
-        );
-        const blinkCycle = (t * 0.28 + 0.41) % 1;
-        const blinkAmt = blinkCycle > 0.94 ? Math.sin(((blinkCycle - 0.94) / 0.06) * Math.PI) : 0;
-        for (const lid of tg.eyelids) {
-          lid.rotation.x = -0.35 + blinkAmt * 0.9;
-        }
-      }
-    }
-
-    // Discovery Nodes
-    for (const n of this.world.nodes) {
-      if (n.def.realm !== this.realm) continue;
-      n.pulseReact = THREE.MathUtils.damp(n.pulseReact, 0, 2.5, dt);
-      const isNear = this.nearbyNode === n;
-      const targetRes = n.discovered ? 1 : isNear ? 0.65 : 0;
-      n.resonance = THREE.MathUtils.damp(n.resonance, targetRes, 4.5, dt);
-
-      const bob = Math.sin(t * 1.6 + n.phase) * 0.095;
-      n.core.position.y = n.baseY + bob;
-      n.core.rotation.y = t * (n.def.isTablet ? 0.32 : 0.45 + n.resonance * 0.8) + n.phase;
-      if (!n.def.isTablet) n.core.rotation.x = Math.sin(t * 0.8 + n.phase) * 0.25;
-
-      n.ringOuter.position.y = n.baseY + bob;
-      n.ringOuter.rotation.x = t * 0.52 + n.phase;
-      n.ringOuter.rotation.y = t * 0.31;
-
-      n.ringInner.position.y = n.baseY + bob;
-      n.ringInner.rotation.y = -t * 0.68 + n.phase;
-      n.ringInner.rotation.z = t * 0.44;
-
-      const coreMat = n.core.material as THREE.MeshStandardMaterial;
-      coreMat.emissiveIntensity =
-        1.25 + n.resonance * 0.85 + n.pulseReact * 1.2 + this.finaleIntensity * 0.6 + Math.sin(t * 2.1 + n.phase) * 0.14;
-
-      n.halo.position.y = n.baseY + bob;
-      const haloScale = 2.15 + n.resonance * 0.75 + n.pulseReact * 1.15 + Math.sin(t * 1.8 + n.phase) * 0.14;
-      n.halo.scale.set(haloScale, haloScale, 1);
-      (n.halo.material as THREE.SpriteMaterial).opacity = Math.min(
-        0.95,
-        0.48 + n.resonance * 0.28 + n.pulseReact * 0.3
-      );
-    }
-  }
-
-  private updateAtmosphere(dt: number): void {
-    const meta = REALM_META[this.realm];
-    const rate = 3.6;
-
-    // Unconditional zero atmospheric fog/haze everywhere for a crystal-clear world
-    if (this.scene.fog !== null) {
-      this.scene.fog = null;
-    }
-
-    if (this.scene.background instanceof THREE.Color) {
-      _colorA.setHex(meta.bgColor);
-      this.scene.background.lerp(_colorA, Math.min(1, dt * rate));
-    }
-
-    this.skyDome.visible = meta.hasSkyDome;
-    if (this.cloudGroup) {
-      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme && this.graphicsQuality !== 'low';
-    }
-    const skyMat = this.skyDome.material as THREE.ShaderMaterial;
-    if (skyMat?.uniforms?.uTop) {
-      skyMat.uniforms.uTop.value.lerp(_colorA.setHex(meta.skyTop), Math.min(1, dt * rate));
-      skyMat.uniforms.uMid.value.lerp(_colorB.setHex(meta.skyMid), Math.min(1, dt * rate));
-      skyMat.uniforms.uHorizon.value.lerp(_colorOut.setHex(meta.skyHorizon), Math.min(1, dt * rate));
-      if (skyMat.uniforms.uEraTint) {
-        const targetTint = this.realm === 'surface' && this.summonedGuest ? this.eraTintColor : _colorA.setHex(0xffffff);
-        skyMat.uniforms.uEraTint.value.lerp(targetTint, Math.min(1, dt * 2.5));
-      }
-      if (skyMat.uniforms.uStarIntensity) {
-        const targetStars =
-          this.realm === 'surface'
-            ? 0.42
-            : this.realm === 'atlantis' || this.realm === 'tartaria' || this.realm === 'lemuria'
-              ? 0.55
-              : 0.25;
-        skyMat.uniforms.uStarIntensity.value = THREE.MathUtils.damp(
-          skyMat.uniforms.uStarIntensity.value,
-          targetStars,
-          rate,
-          dt
-        );
-      }
-    }
-
-    this.sunLight.color.lerp(_colorA.setHex(meta.sunColor), Math.min(1, dt * rate));
-    this.sunLight.intensity = THREE.MathUtils.damp(
-      this.sunLight.intensity,
-      meta.sunIntensity + this.finaleIntensity * 0.35,
-      rate,
-      dt
-    );
-    this.rimLight.intensity = THREE.MathUtils.damp(this.rimLight.intensity, meta.isDarkTheme ? 0.16 : 0.42, rate, dt);
-    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, meta.hemiIntensity + this.finaleIntensity * 0.12, rate, dt);
-    this.hemiLight.color.lerp(_colorA.setHex(meta.hemiTop), Math.min(1, dt * rate));
-    this.hemiLight.groundColor.lerp(_colorB.setHex(meta.hemiBottom), Math.min(1, dt * rate));
-
-    const hAmt = this.realm === 'hidden' ? 1.15 + this.finaleIntensity * 0.35 : 0;
-    this.hiddenLights.forEach((l, idx) => {
-      const base = [26, 22, 32, 24, 20][idx];
-      l.intensity = THREE.MathUtils.damp(l.intensity, base * hAmt, rate, dt);
-    });
-
-    this.renderer.toneMappingExposure = THREE.MathUtils.damp(
-      this.renderer.toneMappingExposure,
-      meta.exposure + this.finaleIntensity * 0.06,
-      rate,
-      dt
-    );
-    if (this.bloomPass) {
-      this.bloomPass.enabled = false;
-    }
-  }
-
-  private updateBurstParticles(dt: number): void {
-    for (const p of this.burstPool) {
-      if (p.life <= 0) continue;
-      p.life -= dt;
-      if (p.life <= 0) {
-        p.mesh.visible = false;
-        continue;
-      }
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(0.95);
-      p.vel.y -= 0.4 * dt;
-      const ratio = p.life / p.maxLife;
-      (p.mesh.material as THREE.SpriteMaterial).opacity = ratio * 0.9;
-      const s = 0.16 + ratio * 0.36;
-      p.mesh.scale.set(s, s, 1);
-    }
-  }
-
-  private emitState(force: boolean): void {
-    const now = performance.now();
-    if (!force && now - this.lastEmitTime < 65) return;
-    this.lastEmitTime = now;
-    const vols = this.audio.getVolumes();
-    this.callbacks.onStateChange({
-      mode: this.mode,
-      realm: this.realm,
-      discoveredIds: Array.from(this.discoveredIds),
-      metIds: Array.from(this.metIds),
-      artifactIds: Array.from(this.artifactIds),
-      discoveredTechIds: Array.from(this.discoveredTechIds),
-      masteredTechIds: Array.from(this.masteredTechIds),
-      techFrequencies: { ...this.techFrequencies },
-      techPowerLevels: { ...this.techPowerLevels },
-      nearbyNode: this.nearbyNode ? this.nearbyNode.def : null,
-      nearbyCharacter: this.nearbyChar ? this.nearbyChar.def : null,
-      nearbyLectern: this.nearbyLectern ? this.nearbyLectern.def : null,
-      nearbyArtifact: this.nearbyArtifact ? this.nearbyArtifact.def : null,
-      nearbyTech: this.nearbyTech ? this.nearbyTech.def : null,
-      activeNode: this.activeNode,
-      activeCharacter: this.activeChar,
-      activeLectern: this.activeLectern,
-      activeArtifact: this.activeArtifact,
-      activeTech: this.activeTech,
-      nearTimeMachine: this.nearTimeMachine,
-      nearTimeGuest: this.nearTimeGuest,
-      activeTimeGuest: this.activeTimeGuest,
-      summonedGuest: this.summonedGuest,
-      muted: this.audio.getMuted(),
-      musicFrequency: this.audio.getMusicFrequency(),
-      musicVolume: vols.music,
-      sfxVolume: vols.sfx,
-      transitioning: this.transitioning,
-      nearArchway: this.nearArchway,
-      nearCampfire: this.nearCampfire,
-      sittingAtFire: this.sittingAtFire,
-      pointerLocked: this.pointerLocked,
-      gamepadConnected: this.gamepadConnected,
-      veilFlash: this.veilFlash,
-      finaleActive: this.finaleActive,
-      cameraMode: this.cameraMode,
-    });
   }
 
   public dispose(): void {
     this.disposed = true;
-    this.releasePointerLock();
-    cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
-
-    window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('blur', this.onWindowBlur);
-    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
-    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
-    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    document.removeEventListener('pointerlockerror', this.onPointerLockError);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
-
-    if (this.renderer?.domElement) {
-      this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
-      this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
-      this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
-    }
-
-    if (this.cloudGroup) {
-      const seenCloudGeo = new Set<THREE.BufferGeometry>();
-      const seenCloudMat = new Set<THREE.Material>();
-      this.cloudGroup.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) seenCloudGeo.add((obj as THREE.Mesh).geometry);
-        const m = (obj as THREE.Mesh).material;
-        if (m) {
-          if (Array.isArray(m)) m.forEach((mm) => seenCloudMat.add(mm));
-          else seenCloudMat.add(m);
-        }
-      });
-      seenCloudGeo.forEach((g) => g.dispose());
-      seenCloudMat.forEach((m) => m.dispose());
-    }
-    this.burstPool.forEach((p) => (p.mesh.material as THREE.SpriteMaterial).dispose());
-    this.playerAvatar?.dispose();
-    this.playerAvatar = null;
-    this.world?.dispose();
-    this.textures?.disposeAll();
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('gamepadconnected', this.handleGamepadConnect);
+    window.removeEventListener('gamepaddisconnected', this.handleGamepadDisconnect);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
     this.audio.dispose();
-    this.composer?.dispose();
-    this.renderer?.dispose();
-    if (this.renderer?.domElement && this.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.renderer.domElement);
+    if (this.canvas.parentElement === this.mount) {
+      this.mount.removeChild(this.canvas);
     }
   }
 }

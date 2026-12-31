@@ -72,6 +72,17 @@ import { WorldArchive } from './components/WorldArchive';
 import { TapIn } from './components/TapIn';
 import { CharacterCreatorModal } from './components/CharacterCreatorModal';
 import { CharacterPortraitBadge } from './components/CharacterPortraitBadge';
+import { ArtworkFrame } from './components/ArtworkFrame';
+import {
+  getArtifactImageUrl,
+  getCharacterPortraitUrl,
+  getDiscoveryNodeImageUrl,
+  getLecternImageUrl,
+  getRealmShowcaseUrl,
+  getTechStationImageUrl,
+  getTimeGuestPortraitUrl,
+  SHOWCASE_BANNERS,
+} from './game/referenceArt';
 import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
 
 const TAP_IN_WORKER_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
@@ -249,7 +260,7 @@ export default function App() {
     gamepadConnected: false,
     veilFlash: 0,
     finaleActive: false,
-    cameraMode: 'first-person',
+    cameraMode: 'cinematic',
   });
 
   const snapRef = useRef(snap);
@@ -333,51 +344,62 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Cross-fade into the live 3D title screen once both WebGL loading and minimum intro beat complete
+  // Trigger fade-out once both WebGL loading and minimum intro beat complete
   useEffect(() => {
     if (loadingDismissed || loadingFading || loadProgress < 100 || !minIntroElapsed) return;
     setLoadingFading(true);
+  }, [loadProgress, minIntroElapsed, loadingFading, loadingDismissed]);
+
+  // Complete fade-out and dismiss the loader cleanly (separate effect so state change never cancels timer)
+  useEffect(() => {
+    if (!loadingFading || loadingDismissed) return;
     const timer = window.setTimeout(() => {
       setLoadingDismissed(true);
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [loadProgress, minIntroElapsed, loadingFading, loadingDismissed]);
+  }, [loadingFading, loadingDismissed]);
 
   const dismissLoadingNow = useCallback(() => {
     setLoadingFading(true);
-    window.setTimeout(() => setLoadingDismissed(true), 420);
   }, []);
 
   useEffect(() => {
     if (!mountRef.current) return;
-    const engine = new SanctuaryEngine(mountRef.current, {
-      onStateChange: (next) => {
-        setSnap(next);
-      },
-      onWebGLFallback: () => {
-        setWebglFailed(true);
-        setLoadingDismissed(true);
-      },
-      onLoadProgress: (progress, stage) => {
-        setLoadProgress(Math.max(0, Math.min(100, Math.round(progress))));
-        if (stage) setLoadStage(stage);
-      },
-      onMentorTeach: (character, question) => {
-        setJournalOpen(false);
-        setRealmsOpen(false);
-        setTimeModalOpen(false);
-        setAudioMenuOpen(false);
-        setTechFeedback(null);
-        pendingMentorQuestionRef.current = { charId: character.id, question };
-      },
-      onTimeMachineOpen: () => {
-        setJournalOpen(false);
-        setRealmsOpen(false);
-        setAudioMenuOpen(false);
-        setMockupOpen(false);
-        setTimeModalOpen(true);
-      },
-    });
+    let engine: SanctuaryEngine;
+    try {
+      engine = new SanctuaryEngine(mountRef.current, {
+        onStateChange: (next) => {
+          setSnap(next);
+        },
+        onWebGLFallback: () => {
+          setWebglFailed(true);
+          setLoadingDismissed(true);
+        },
+        onLoadProgress: (progress, stage) => {
+          setLoadProgress(Math.max(0, Math.min(100, Math.round(progress))));
+          if (stage) setLoadStage(stage);
+        },
+        onMentorTeach: (character, question) => {
+          setJournalOpen(false);
+          setRealmsOpen(false);
+          setTimeModalOpen(false);
+          setAudioMenuOpen(false);
+          setTechFeedback(null);
+          pendingMentorQuestionRef.current = { charId: character.id, question };
+        },
+        onTimeMachineOpen: () => {
+          setJournalOpen(false);
+          setRealmsOpen(false);
+          setAudioMenuOpen(false);
+          setMockupOpen(false);
+          setTimeModalOpen(true);
+        },
+      });
+    } catch {
+      setWebglFailed(true);
+      setLoadingDismissed(true);
+      return;
+    }
     engineRef.current = engine;
     const initialSettings = loadSettings();
     engine.setGraphicsQuality(initialSettings.graphicsQuality);
@@ -1201,11 +1223,11 @@ export default function App() {
             <p className="mb-2 text-[10px] uppercase tracking-[.35em] text-[#d7b879]">Graphics recovery</p>
             <h1 className="font-display text-3xl tracking-wide sm:text-5xl">Little Known Big Reality</h1>
             <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-[#c9c3b8]">
-              The 3D engine could not start because this browser did not provide a usable WebGL graphics context. Your game and progress have not been deleted. Try reopening it in Chrome or another WebGL-capable browser.
+              The 2D canvas engine could not start in this browser view. Your game and progress have not been deleted. Try reopening it in Chrome or refreshing the page.
             </p>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button onClick={() => window.location.reload()} className="flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#d7b879] px-4 py-3 text-sm font-semibold text-[#171513]">
-                <RotateCcw className="h-4 w-4" /> Retry 3D engine
+                <RotateCcw className="h-4 w-4" /> Retry Game Engine
               </button>
               <a href={chromeIntent} className="flex min-h-12 items-center justify-center gap-2 rounded-lg border border-[#d7b879]/40 bg-white/5 px-4 py-3 text-sm font-semibold text-[#f4ede1]">
                 <ExternalLink className="h-4 w-4" /> Open directly in Chrome
@@ -1219,10 +1241,10 @@ export default function App() {
               <li>1. Open the game in Google Chrome instead of the in-app browser.</li>
               <li>2. In Chrome, open Settings → Site settings → JavaScript and allow it.</li>
               <li>3. Update Chrome from Google Play, close and reopen it, then reload the game.</li>
-              <li>4. If WebGL still fails, restart the phone and try again; some browser or graphics-driver states temporarily disable WebGL.</li>
+              <li>4. If canvas graphics still fail, restart the phone and try again.</li>
             </ol>
           </section>
-          <p className="text-center text-[10px] text-white/40">This recovery screen appears only when the 3D renderer fails to initialize.</p>
+          <p className="text-center text-[10px] text-white/40">This recovery screen appears only when the canvas renderer fails to initialize.</p>
         </div>
       </main>
     );
@@ -1230,13 +1252,11 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#181d24]">
-      {/* Isolated WebGL Canvas Container */}
+      {/* Dedicated 2D Painterly Canvas Container */}
       <div
         ref={mountRef}
-        className={`absolute inset-0 w-full h-full touch-none select-none ${
-          snap.pointerLocked ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
-        }`}
-        aria-label="Interactive 3D sanctuary viewport"
+        className="absolute inset-0 w-full h-full touch-none select-none cursor-pointer"
+        aria-label="Interactive 2D painted sanctuary world"
       />
 
       {/* Subtle Center Aim Reticle while Pointer Locked */}
@@ -1271,7 +1291,7 @@ export default function App() {
       {/* TITLE / LANDING SCREEN OVERLAY (Inspired by Reference Image 1 · Uncropped Original Logo) */}
       {snap.mode === 'title' && loadingDismissed && !creatorOpen && (
         <div className="absolute inset-0 z-30 flex flex-col justify-between p-4 sm:p-6 overflow-y-auto pointer-events-none">
-          {/* Subtle top/left/right edge scrims so center 3D hero stays bright & crystal clear */}
+          {/* Subtle left/right edge scrims so center painted hero stays bright & crystal clear */}
           <div
             aria-hidden="true"
             className="pointer-events-none fixed inset-y-0 left-0 w-72 sm:w-96"
@@ -1403,7 +1423,7 @@ export default function App() {
                   onClick={() => {
                     setPrologueOpen(true);
                     void speakResponse(
-                      'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
+                      'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive painted world where exploration, history, mystery, knowledge and imagination come together.',
                       'Fenrir',
                       'deep wise cinematic narration',
                       true
@@ -1470,7 +1490,7 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Quick Live 3D Appearance Cyclers */}
+                {/* Quick Live 2D Appearance Cyclers */}
                 <div className="space-y-1.5 text-[10px]">
                   <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
                     <button type="button" onClick={() => cycleQuickAppearance('hairStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Previous hair style">◀</button>
@@ -1558,7 +1578,7 @@ export default function App() {
 
           {/* BOTTOM BAR: Tagline + Circular Gold Icon Dock */}
           <div className="relative z-10 mt-3 pt-2 flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
-            <div className="px-4 py-1.5 rounded-full border border-[#d8b468]/45 bg-[#090d14]/84 font-display text-xs sm:text-sm tracking-[0.06em] text-[#f3dfb6]">
+            <div className="px-4 py-1.5 rounded-md border border-[#d8b468]/45 bg-[#090d14]/84 font-display text-xs sm:text-sm tracking-[0.06em] text-[#f3dfb6]">
               A Journey Beyond Time, Space and Reality
             </div>
 
@@ -1587,7 +1607,7 @@ export default function App() {
         </div>
       )}
 
-      {/* FULL-SCREEN 3D CHARACTER CREATOR MODAL */}
+      {/* FULL-SCREEN 2D CHARACTER CREATOR MODAL */}
       {creatorOpen && (
         <CharacterCreatorModal
           profiles={profiles}
@@ -1642,8 +1662,8 @@ export default function App() {
                   Touch / Mobile
                 </div>
                 <ul className="space-y-1.5 text-white/85 text-xs">
-                  <li>Left/Right joystick (customizable) to walk.</li>
-                  <li>Drag anywhere on the screen to look around.</li>
+                  <li>Left/Right joystick (customizable) to walk in every direction.</li>
+                  <li>Drag anywhere on the screen to look around 360°, or tap terrain to walk there.</li>
                   <li>Tap <strong>Sprint</strong> to run, <strong>Jump</strong> to leap, <strong>Pulse</strong> for aether wave.</li>
                   <li>Tap any character, scroll, artifact, or instrument to interact.</li>
                 </ul>
@@ -1653,7 +1673,8 @@ export default function App() {
                   Keyboard &amp; Mouse
                 </div>
                 <ul className="space-y-1.5 text-white/85 text-xs">
-                  <li><strong>WASD / Arrows</strong> to move, <strong>Shift</strong> to sprint.</li>
+                  <li><strong>WASD / Arrows</strong> to walk in 360°, <strong>Shift</strong> to sprint.</li>
+                  <li><strong>Drag Mouse</strong> to look 360° (<strong>Q / C</strong> turn, <strong>Scroll</strong> zoom, <strong>Click Ground</strong> walk).</li>
                   <li><strong>F</strong> to jump, <strong>Space</strong> to emit Aetheric Pulse.</li>
                   <li><strong>E</strong> to interact, <strong>R</strong> Realms, <strong>J</strong> Journal, <strong>T</strong> Time Gate.</li>
                   <li><strong>H</strong> toggles clean Zen view, <strong>M</strong> mutes audio.</li>
@@ -1710,7 +1731,7 @@ export default function App() {
                       stopSpeaking();
                     } else {
                       void speakResponse(
-                        'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination come together.',
+                        'What if the world held more secrets than anyone ever thought to look for? Welcome to Little Known Big Reality — an extraordinary interactive painted world where exploration, history, mystery, knowledge and imagination come together.',
                         'Fenrir',
                         'deep wise cinematic narration',
                         true
@@ -1743,7 +1764,7 @@ export default function App() {
               <p>What if the world held more secrets than anyone ever thought to look for?</p>
               <p>
                 Welcome to <strong className="text-[#faf6ee] font-medium">Little Known Big Reality</strong> — an
-                extraordinary interactive 3D experience where exploration, history, mystery, knowledge and imagination
+                extraordinary interactive painted world where exploration, history, mystery, knowledge and imagination
                 come together.
               </p>
               <p>
@@ -2356,27 +2377,36 @@ export default function App() {
           {/* CHRONOS TIME MACHINE MODAL */}
           {timeModalOpen && (
             <div
-              className={`pointer-events-auto self-center w-full max-w-lg max-h-[78vh] overflow-y-auto rounded-xl p-6 sm:p-7 my-auto animate-gentle-in ${cardSurface}`}
+              className={`pointer-events-auto self-center w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-xl animate-gentle-in ${cardSurface}`}
             >
-              <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10 mb-5">
-                <div>
-                  <div className={`font-mono-tech text-[10px] tracking-[0.2em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}>
-                    <Clock className="w-3 h-3" />
-                    <span>Chronos Harmonic Gate</span>
+              <ArtworkFrame
+                src={SHOWCASE_BANNERS.chronosGateHero}
+                alt="Chronos Harmonic Gate Portal"
+                variant="banner"
+                scrim
+                className="h-32 sm:h-36 w-full border-b border-white/10 flex items-end"
+              >
+                <div className="relative z-10 w-full px-6 py-4 flex items-end justify-between gap-4">
+                  <div>
+                    <div className={`font-mono-tech text-[10px] tracking-[0.2em] uppercase ${accentText} flex items-center gap-1.5 mb-1`}>
+                      <Clock className="w-3 h-3" />
+                      <span>Chronos Harmonic Gate</span>
+                    </div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-none">
+                      Travel to Any Year
+                    </h2>
                   </div>
-                  <h2 className="font-display text-3xl font-medium tracking-[0.02em] text-[#faf6ee] leading-tight">
-                    Travel to Any Year
-                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setTimeModalOpen(false)}
+                    className="p-1.5 rounded-md bg-black/45 border border-white/15 text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                    aria-label="Close time machine"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTimeModalOpen(false)}
-                  className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                  aria-label="Close time machine"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+              </ArtworkFrame>
+              <div className="p-6 sm:p-7 pt-5">
 
               <p className="text-[13px] font-normal text-white/75 leading-relaxed mb-5">
                 Dial any year across antiquity, golden ages, or the distant future—and optionally name someone you wish
@@ -2470,6 +2500,7 @@ export default function App() {
                   </button>
                 </div>
               </form>
+              </div>
             </div>
           )}
 
@@ -2511,22 +2542,32 @@ export default function App() {
                         setRealmsOpen(false);
                         if (!active) engineRef.current?.travelToRealm(id);
                       }}
-                      className={`w-full text-left flex items-center justify-between gap-3 px-2 py-3.5 transition-colors cursor-pointer ${
-                        active ? 'bg-white/5' : 'hover:bg-white/4'
+                      className={`w-full text-left flex items-center justify-between gap-3.5 px-2.5 py-3 transition-colors cursor-pointer rounded-md ${
+                        active ? 'bg-white/8' : 'hover:bg-white/4'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="font-display text-xl font-medium tracking-[0.02em] flex items-center gap-2.5 text-[#faf6ee]">
-                          <span className="truncate">{r.name}</span>
-                          {active && (
-                            <span className={`font-mono-tech text-[9px] uppercase tracking-[0.18em] ${accentText}`}>
-                              Current
-                            </span>
-                          )}
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <ArtworkFrame
+                          src={getRealmShowcaseUrl(id)}
+                          alt={r.name}
+                          variant="thumbnail"
+                          className={`w-20 h-13 sm:w-24 sm:h-14 rounded-lg border shrink-0 ${
+                            active ? 'border-[#e8cf9b]/80 ring-1 ring-[#e8cf9b]/40' : 'border-white/15'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-display text-lg sm:text-xl font-medium tracking-[0.02em] flex items-center gap-2 text-[#faf6ee]">
+                            <span className="truncate">{r.name}</span>
+                            {active && (
+                              <span className={`font-mono-tech text-[9px] uppercase tracking-[0.18em] ${accentText} shrink-0`}>
+                                Current
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-normal text-white/62 mt-0.5 truncate">{r.subtitle}</div>
                         </div>
-                        <div className="text-xs font-normal text-white/62 mt-0.5 truncate">{r.subtitle}</div>
                       </div>
-                      <div className="text-right shrink-0 flex items-center gap-3">
+                      <div className="text-right shrink-0 flex items-center gap-2.5">
                         <span className="font-mono-tech text-[10px] tracking-[0.06em] text-white/55">
                           {countVoices}V · {countTreasures}A{countTech > 0 ? ` · ${countTech}T` : ''}
                         </span>
@@ -2601,29 +2642,37 @@ export default function App() {
                       const sameRealm = snap.realm === st.realm;
                       const currentHz = snap.techFrequencies[st.id] ?? st.defaultHz;
                       return (
-                        <div key={st.id} className="py-4 first:pt-0 space-y-2">
+                        <div key={st.id} className="py-4 first:pt-0 space-y-2.5">
                           <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-display text-lg font-semibold text-[#faf6ee]">
-                                  {st.name}
-                                </span>
-                                {mastered ? (
-                                  <span className="inline-flex items-center gap-1 font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#5eead4]">
-                                    <CheckCircle2 className="w-3 h-3" /> Mastered
+                            <div className="flex items-start gap-3 min-w-0">
+                              <ArtworkFrame
+                                src={getTechStationImageUrl(st)}
+                                alt={st.name}
+                                variant="thumbnail"
+                                className="w-14 h-14 rounded-lg border border-white/15 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-display text-lg font-semibold text-[#faf6ee]">
+                                    {st.name}
                                   </span>
-                                ) : discovered ? (
-                                  <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#f0d9a8]">
-                                    Discovered · {currentHz} Hz
-                                  </span>
-                                ) : (
-                                  <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-white/45">
-                                    Unvisited
-                                  </span>
-                                )}
-                              </div>
-                              <div className={`font-mono-tech text-[10px] uppercase tracking-[0.1em] ${accentText} mt-0.5`}>
-                                {REALM_META[st.realm].name} · {st.category} · Target {st.masteryHz} Hz
+                                  {mastered ? (
+                                    <span className="inline-flex items-center gap-1 font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#5eead4]">
+                                      <CheckCircle2 className="w-3 h-3" /> Mastered
+                                    </span>
+                                  ) : discovered ? (
+                                    <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-[#f0d9a8]">
+                                      Discovered · {currentHz} Hz
+                                    </span>
+                                  ) : (
+                                    <span className="font-mono-tech text-[9px] uppercase tracking-[0.12em] text-white/45">
+                                      Unvisited
+                                    </span>
+                                  )}
+                                </div>
+                                <div className={`font-mono-tech text-[10px] uppercase tracking-[0.1em] ${accentText} mt-0.5`}>
+                                  {REALM_META[st.realm].name} · {st.category} · Target {st.masteryHz} Hz
+                                </div>
                               </div>
                             </div>
                             {sameRealm ? (
@@ -2679,21 +2728,31 @@ export default function App() {
                     {CHARACTERS.map((ch) => {
                       const met = snap.metIds.includes(ch.id);
                       return (
-                        <div key={ch.id} className={`pb-3.5 border-b border-white/8 ${met ? '' : 'opacity-50'}`}>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="font-display text-lg font-medium text-[#faf6ee]">
-                              {met ? ch.name : 'Undiscovered Voice'}
-                            </span>
-                            <span className={`font-mono-tech text-[10px] ${accentText} shrink-0`}>
-                              {REALM_META[ch.realm].name}
-                            </span>
+                        <div key={ch.id} className={`pb-3.5 border-b border-white/8 flex items-start gap-3 ${met ? '' : 'opacity-55'}`}>
+                          <ArtworkFrame
+                            src={getCharacterPortraitUrl(ch)}
+                            alt={met ? ch.name : 'Undiscovered Voice'}
+                            variant="portrait"
+                            className={`w-12 h-12 rounded-lg border shrink-0 ${
+                              met ? 'border-[#e8cf9b]/45' : 'border-white/10 grayscale'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="font-display text-lg font-medium text-[#faf6ee] truncate">
+                                {met ? ch.name : 'Undiscovered Voice'}
+                              </span>
+                              <span className={`font-mono-tech text-[10px] ${accentText} shrink-0`}>
+                                {REALM_META[ch.realm].name}
+                              </span>
+                            </div>
+                            <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5 truncate">
+                              {ch.role}
+                            </div>
+                            {met && (
+                              <p className="text-xs font-normal leading-relaxed text-white/78 mt-1.5">{ch.journalSummary}</p>
+                            )}
                           </div>
-                          <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5">
-                            {ch.role}
-                          </div>
-                          {met && (
-                            <p className="text-xs font-normal leading-relaxed text-white/78 mt-2">{ch.journalSummary}</p>
-                          )}
                         </div>
                       );
                     })}
@@ -2727,23 +2786,33 @@ export default function App() {
                     {ARTIFACTS.map((art) => {
                       const found = snap.artifactIds.includes(art.id);
                       return (
-                        <div key={art.id} className={`py-3.5 first:pt-0 ${found ? '' : 'opacity-50'}`}>
-                          <div className="flex items-baseline justify-between gap-3">
-                            <span className="font-display text-xl font-medium text-[#faf6ee]">
-                              {found ? art.title : 'Uninspected Artifact'}
-                            </span>
-                            <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap`}>
-                              {REALM_META[art.realm].name} · {art.frequencyHz} Hz
-                            </span>
+                        <div key={art.id} className={`py-3.5 first:pt-0 flex items-start gap-3.5 ${found ? '' : 'opacity-55'}`}>
+                          <ArtworkFrame
+                            src={getArtifactImageUrl(art)}
+                            alt={found ? art.title : 'Uninspected Artifact'}
+                            variant="thumbnail"
+                            className={`w-14 h-14 rounded-lg border shrink-0 ${
+                              found ? 'border-[#e8cf9b]/40' : 'border-white/10 grayscale'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-3">
+                              <span className="font-display text-xl font-medium text-[#faf6ee] truncate">
+                                {found ? art.title : 'Uninspected Artifact'}
+                              </span>
+                              <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap shrink-0`}>
+                                {REALM_META[art.realm].name} · {art.frequencyHz} Hz
+                              </span>
+                            </div>
+                            <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5">
+                              {artifactKindLabel(art.kind)}
+                            </div>
+                            {found && (
+                              <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">
+                                {art.description}
+                              </p>
+                            )}
                           </div>
-                          <div className="font-mono-tech text-[10px] uppercase tracking-[0.08em] text-white/50 mt-0.5">
-                            {artifactKindLabel(art.kind)}
-                          </div>
-                          {found && (
-                            <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">
-                              {art.description}
-                            </p>
-                          )}
                         </div>
                       );
                     })}
@@ -2759,18 +2828,28 @@ export default function App() {
                     {DISCOVERY_NODES.map((node) => {
                       const unlocked = snap.discoveredIds.includes(node.id);
                       return (
-                        <div key={node.id} className={`py-3.5 first:pt-0 ${unlocked ? '' : 'opacity-50'}`}>
-                          <div className="flex items-baseline justify-between gap-3">
-                            <span className="font-display text-xl font-medium text-[#faf6ee]">
-                              {unlocked ? node.title : 'Unawakened Resonance'}
-                            </span>
-                            <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap`}>
-                              {node.theme} · {node.frequencyHz} Hz
-                            </span>
+                        <div key={node.id} className={`py-3.5 first:pt-0 flex items-start gap-3.5 ${unlocked ? '' : 'opacity-55'}`}>
+                          <ArtworkFrame
+                            src={getDiscoveryNodeImageUrl(node)}
+                            alt={unlocked ? node.title : 'Unawakened Resonance'}
+                            variant="thumbnail"
+                            className={`w-14 h-14 rounded-lg border shrink-0 ${
+                              unlocked ? 'border-[#e8cf9b]/40' : 'border-white/10 grayscale'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-3">
+                              <span className="font-display text-xl font-medium text-[#faf6ee] truncate">
+                                {unlocked ? node.title : 'Unawakened Resonance'}
+                              </span>
+                              <span className={`font-mono-tech text-[10px] ${accentText} whitespace-nowrap shrink-0`}>
+                                {node.theme} · {node.frequencyHz} Hz
+                              </span>
+                            </div>
+                            {unlocked && (
+                              <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">{node.insight}</p>
+                            )}
                           </div>
-                          {unlocked && (
-                            <p className="text-[13px] font-normal leading-relaxed text-white/80 mt-1.5">{node.insight}</p>
-                          )}
                         </div>
                       );
                     })}
@@ -2794,20 +2873,28 @@ export default function App() {
 
                   return (
                     <>
-                      <div className="flex items-start justify-between gap-4 pb-3 mb-4 border-b border-white/10">
-                        <div>
-                          <div
-                            className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} mb-1 flex items-center gap-1.5`}
-                          >
-                            {guest ? <Clock className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
-                            <span>{displayRole}</span>
+                      <div className="flex items-start justify-between gap-4 pb-3.5 mb-4 border-b border-white/10">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <ArtworkFrame
+                            src={ch ? getCharacterPortraitUrl(ch) : getTimeGuestPortraitUrl(guest!)}
+                            alt={displayName}
+                            variant="portrait"
+                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[#e8cf9b]/45 shadow-lg shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div
+                              className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} mb-1 flex items-center gap-1.5`}
+                            >
+                              {guest ? <Clock className="w-3 h-3 shrink-0" /> : <Sparkles className="w-3 h-3 shrink-0" />}
+                              <span className="truncate">{displayRole}</span>
+                            </div>
+                            <h2 className="font-display text-2xl sm:text-3xl font-medium leading-none tracking-[0.02em] text-[#faf6ee] truncate">
+                              {displayName}
+                            </h2>
+                            {guest && (
+                              <div className="text-xs font-normal text-[#92e2ec]/85 mt-1 truncate">{guest.eraAtmosphere}</div>
+                            )}
                           </div>
-                          <h2 className="font-display text-3xl font-medium leading-none tracking-[0.02em] text-[#faf6ee]">
-                            {displayName}
-                          </h2>
-                          {guest && (
-                            <div className="text-xs font-normal text-[#92e2ec]/85 mt-1">{guest.eraAtmosphere}</div>
-                          )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -3032,7 +3119,7 @@ export default function App() {
               !snap.activeTimeGuest &&
               snap.activeTech && (
                 <div
-                  className={`pointer-events-auto w-full max-w-2xl max-h-[78vh] overflow-y-auto rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-2xl max-h-[82vh] overflow-y-auto rounded-xl animate-gentle-in ${cardSurface}`}
                 >
                   {(() => {
                     const tech = snap.activeTech;
@@ -3046,36 +3133,45 @@ export default function App() {
 
                     return (
                       <>
-                        <div className="flex items-start justify-between gap-4 pb-3.5 mb-3.5 border-b border-white/12">
-                          <div>
-                            <div
-                              className={`font-mono-tech text-[10px] font-medium tracking-[0.18em] uppercase ${accentText} flex flex-wrap items-center gap-2 mb-1.5`}
-                            >
-                              <Cpu className="w-3.5 h-3.5" />
-                              <span>{tech.category}</span>
-                              <span aria-hidden="true" className="opacity-45">·</span>
-                              {mastered ? (
-                                <span className="inline-flex items-center gap-1 text-[#5eead4]">
-                                  <CheckCircle2 className="w-3 h-3" /> Mastered
-                                </span>
-                              ) : (
-                                <span>Target {tech.masteryHz} Hz</span>
-                              )}
+                        <ArtworkFrame
+                          src={getTechStationImageUrl(tech)}
+                          alt={tech.name}
+                          variant="banner"
+                          scrim
+                          className="h-32 sm:h-36 w-full border-b border-white/10 flex items-end"
+                        >
+                          <div className="relative z-10 w-full px-5 sm:px-6 py-4 flex items-end justify-between gap-4">
+                            <div>
+                              <div
+                                className={`font-mono-tech text-[10px] font-medium tracking-[0.18em] uppercase ${accentText} flex flex-wrap items-center gap-2 mb-1`}
+                              >
+                                <Cpu className="w-3.5 h-3.5" />
+                                <span>{tech.category}</span>
+                                <span aria-hidden="true" className="opacity-45">·</span>
+                                {mastered ? (
+                                  <span className="inline-flex items-center gap-1 text-[#5eead4]">
+                                    <CheckCircle2 className="w-3 h-3" /> Mastered
+                                  </span>
+                                ) : (
+                                  <span>Target {tech.masteryHz} Hz</span>
+                                )}
+                              </div>
+                              <h2 className="font-display text-2xl sm:text-3xl font-semibold leading-tight tracking-[0.04em] text-[#ffffff]">
+                                {tech.name}
+                              </h2>
                             </div>
-                            <h2 className="font-display text-2xl sm:text-3xl font-semibold leading-tight tracking-[0.04em] text-[#ffffff]">
-                              {tech.name}
-                            </h2>
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.closeOverlay()}
+                              className="p-1.5 rounded-md bg-black/45 border border-white/15 text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                              aria-label="Close instrument console"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => engineRef.current?.closeOverlay()}
-                            className="p-1.5 rounded-md text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                            aria-label="Close instrument console"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
+                        </ArtworkFrame>
 
+                        <div className="p-5 sm:p-6 pt-4">
                         <p className="text-[13.5px] font-normal leading-relaxed text-[#ece6da] mb-4">
                           {tech.description}
                         </p>
@@ -3238,14 +3334,22 @@ export default function App() {
                           </div>
 
                           <div className="rounded-lg border border-white/12 bg-white/4 p-3.5 flex flex-col justify-between gap-3">
-                            <div>
-                              <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[#e8cf9b] mb-1">
-                                Instrument Mentor
+                            <div className="flex items-center gap-3">
+                              <ArtworkFrame
+                                src={getCharacterPortraitUrl({ id: tech.mentorId, name: tech.mentorName, role: tech.mentorRole })}
+                                alt={tech.mentorName}
+                                variant="portrait"
+                                className="w-11 h-11 rounded-lg border border-[#e8cf9b]/40 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[#e8cf9b] mb-0.5">
+                                  Instrument Mentor
+                                </div>
+                                <div className="font-display text-base font-semibold text-[#ffffff] truncate">
+                                  {tech.mentorName}
+                                </div>
+                                <div className="text-[11px] font-normal text-white/70 truncate">{tech.mentorRole}</div>
                               </div>
-                              <div className="font-display text-base font-semibold text-[#ffffff]">
-                                {tech.mentorName}
-                              </div>
-                              <div className="text-[11px] font-normal text-white/70">{tech.mentorRole}</div>
                             </div>
                             <button
                               type="button"
@@ -3256,6 +3360,7 @@ export default function App() {
                               <span>Learn from {tech.mentorName.split(' ')[0]}</span>
                             </button>
                           </div>
+                        </div>
                         </div>
                       </>
                     );
@@ -3272,39 +3377,47 @@ export default function App() {
               !snap.activeTech &&
               snap.activeArtifact && (
                 <div
-                  className={`pointer-events-auto w-full max-w-lg rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-xl animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
-                    <div>
-                      <div
-                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
-                      >
-                        <Gem className="w-3 h-3" />
-                        <span>{artifactKindLabel(snap.activeArtifact.kind)}</span>
-                        <span aria-hidden="true" className="opacity-45">
-                          ·
-                        </span>
-                        <span>{snap.activeArtifact.frequencyHz} Hz</span>
+                  <ArtworkFrame
+                    src={getArtifactImageUrl(snap.activeArtifact)}
+                    alt={snap.activeArtifact.title}
+                    variant="banner"
+                    scrim
+                    className="h-36 sm:h-40 w-full border-b border-white/10 flex items-end"
+                  >
+                    <div className="relative z-10 w-full px-5 sm:px-6 py-4 flex items-end justify-between gap-4">
+                      <div className="min-w-0">
+                        <div
+                          className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1`}
+                        >
+                          <Gem className="w-3 h-3 shrink-0" />
+                          <span>{artifactKindLabel(snap.activeArtifact.kind)}</span>
+                          <span aria-hidden="true" className="opacity-45">·</span>
+                          <span>{snap.activeArtifact.frequencyHz} Hz</span>
+                        </div>
+                        <h2 className="font-display text-2xl sm:text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
+                          {snap.activeArtifact.title}
+                        </h2>
+                        <div className="text-xs font-normal text-white/70 mt-0.5 truncate">{snap.activeArtifact.subtitle}</div>
                       </div>
-                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
-                        {snap.activeArtifact.title}
-                      </h2>
-                      <div className="text-xs font-normal text-white/55 mt-0.5">{snap.activeArtifact.subtitle}</div>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.closeOverlay()}
+                        className="p-1.5 rounded-md bg-black/45 border border-white/15 text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+                        aria-label="Close inspection"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                      aria-label="Close inspection"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
-                    {snap.activeArtifact.description}
-                  </p>
-                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
-                    “{snap.activeArtifact.wisdom}”
+                  </ArtworkFrame>
+                  <div className="p-5 sm:p-6 pt-4">
+                    <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
+                      {snap.activeArtifact.description}
+                    </p>
+                    <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
+                      “{snap.activeArtifact.wisdom}”
+                    </div>
                   </div>
                 </div>
               )}
@@ -3319,30 +3432,39 @@ export default function App() {
               !snap.activeArtifact &&
               snap.activeLectern && (
                 <div
-                  className={`pointer-events-auto w-full max-w-xl rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-xl max-h-[82vh] overflow-y-auto rounded-xl animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
-                    <div>
-                      <div
-                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1.5`}
-                      >
-                        <Library className="w-3 h-3" />
-                        <span>{snap.activeLectern.libraryName}</span>
+                  <ArtworkFrame
+                    src={getLecternImageUrl(snap.activeLectern)}
+                    alt={snap.activeLectern.libraryName}
+                    variant="banner"
+                    scrim
+                    className="h-32 sm:h-36 w-full border-b border-white/10 flex items-end"
+                  >
+                    <div className="relative z-10 w-full px-5 sm:px-6 py-4 flex items-end justify-between gap-4">
+                      <div className="min-w-0">
+                        <div
+                          className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-1.5 mb-1`}
+                        >
+                          <Library className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{snap.activeLectern.libraryName}</span>
+                        </div>
+                        <h2 className="font-display text-2xl sm:text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
+                          {activeScroll ? activeScroll.title : snap.activeLectern.label}
+                        </h2>
                       </div>
-                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
-                        {activeScroll ? activeScroll.title : snap.activeLectern.label}
-                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.closeOverlay()}
+                        className="p-1.5 rounded-md bg-black/45 border border-white/15 text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+                        aria-label="Close scroll"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                      aria-label="Close scroll"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+                  </ArtworkFrame>
 
+                  <div className="p-5 sm:p-6 pt-4">
                   {scrollLoading && (
                     <div className="flex items-center gap-2.5 py-6 text-xs font-normal text-white/70">
                       <Loader2 className={`w-3.5 h-3.5 animate-spin ${accentText}`} />
@@ -3381,6 +3503,7 @@ export default function App() {
                       <span>Draw Another Scroll</span>
                     </button>
                   </div>
+                  </div>
                 </div>
               )}
 
@@ -3395,37 +3518,45 @@ export default function App() {
               !snap.activeLectern &&
               snap.activeNode && (
                 <div
-                  className={`pointer-events-auto w-full max-w-lg rounded-xl p-5 sm:p-6 animate-gentle-in ${cardSurface}`}
+                  className={`pointer-events-auto w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-xl animate-gentle-in ${cardSurface}`}
                 >
-                  <div className="flex items-start justify-between gap-4 pb-3 mb-3 border-b border-white/10">
-                    <div>
-                      <div
-                        className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-2 mb-1.5`}
-                      >
-                        <span>{snap.activeNode.theme}</span>
-                        <span aria-hidden="true" className="opacity-45">
-                          ·
-                        </span>
-                        <span>{snap.activeNode.frequencyHz} Hz</span>
+                  <ArtworkFrame
+                    src={getDiscoveryNodeImageUrl(snap.activeNode)}
+                    alt={snap.activeNode.title}
+                    variant="banner"
+                    scrim
+                    className="h-32 sm:h-36 w-full border-b border-white/10 flex items-end"
+                  >
+                    <div className="relative z-10 w-full px-5 sm:px-6 py-4 flex items-end justify-between gap-4">
+                      <div>
+                        <div
+                          className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText} flex items-center gap-2 mb-1`}
+                        >
+                          <span>{snap.activeNode.theme}</span>
+                          <span aria-hidden="true" className="opacity-45">·</span>
+                          <span>{snap.activeNode.frequencyHz} Hz</span>
+                        </div>
+                        <h2 className="font-display text-2xl sm:text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
+                          {snap.activeNode.title}
+                        </h2>
                       </div>
-                      <h2 className="font-display text-3xl font-medium leading-tight tracking-[0.02em] text-[#faf6ee]">
-                        {snap.activeNode.title}
-                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.closeOverlay()}
+                        className="p-1.5 rounded-md bg-black/45 border border-white/15 text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+                        aria-label="Close insight"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.closeOverlay()}
-                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                      aria-label="Close insight"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
-                    {snap.activeNode.insight}
-                  </p>
-                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
-                    “{snap.activeNode.echo}”
+                  </ArtworkFrame>
+                  <div className="p-5 sm:p-6 pt-4">
+                    <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
+                      {snap.activeNode.insight}
+                    </p>
+                    <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
+                      “{snap.activeNode.echo}”
+                    </div>
                   </div>
                 </div>
               )}
@@ -3644,7 +3775,13 @@ export default function App() {
             {hudVisible && !isTouchDevice && !showOverlayCard && (
               <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] font-mono-tech tracking-[0.08em] uppercase text-white/68 text-shadow-cinema select-none">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="keycap">WASD</span> Move
+                  <span className="keycap">WASD</span> Walk 360°
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">Drag</span> Look 360°
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">Q / C</span> Turn
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="keycap">Shift</span> Sprint
