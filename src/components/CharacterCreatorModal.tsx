@@ -10,7 +10,6 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  User,
   X,
 } from 'lucide-react';
 import {
@@ -42,6 +41,7 @@ import {
   CloakStyle,
 } from '../game/characterTypes';
 import { buildPlayerAvatar, PlayerAvatarRig, updatePlayerAvatar } from '../game/playerAvatar';
+import { CharacterPortraitBadge } from './CharacterPortraitBadge';
 
 type CreatorTab = 'profiles' | 'hair' | 'face' | 'body' | 'outfit' | 'extras';
 type LightPreset = 'golden' | 'studio' | 'mystic';
@@ -74,10 +74,12 @@ export function CharacterCreatorModal({
   const [zoom, setZoom] = useState(3.15);
   const [camY, setCamY] = useState(1.05);
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [previewLost, setPreviewLost] = useState(false);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<PlayerAvatarRig | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const lastSyncedProfileIdRef = useRef<string>(activeProfile.id);
   const lightsRef = useRef<{
     key: THREE.DirectionalLight;
     rim: THREE.DirectionalLight;
@@ -92,10 +94,12 @@ export function CharacterCreatorModal({
   camYRef.current = camY;
   animPresetRef.current = animPreset;
 
-  // Keep draft synced when user switches profile card
+  // Keep draft synced only when user switches to a different profile card
   useEffect(() => {
+    if (lastSyncedProfileIdRef.current === activeProfileId) return;
     const p = profiles.find((x) => x.id === activeProfileId);
     if (!p) return;
+    lastSyncedProfileIdRef.current = activeProfileId;
     setDraft(cloneAppearance(p.appearance));
     setDraftName(p.name);
     setDraftTitle(p.title);
@@ -109,11 +113,12 @@ export function CharacterCreatorModal({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default', alpha: false });
     } catch {
+      setPreviewLost(true);
       return;
     }
     const width = mount.clientWidth || 420;
     const height = mount.clientHeight || 520;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -122,13 +127,28 @@ export function CharacterCreatorModal({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
 
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      setPreviewLost(true);
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      setPreviewLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0c1118');
     sceneRef.current = scene;
 
+    let envTex: THREE.Texture | null = null;
     const pmrem = new THREE.PMREMGenerator(renderer);
     try {
-      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
       scene.environmentIntensity = 0.85;
     } catch {
       scene.environment = null;
@@ -185,24 +205,26 @@ export function CharacterCreatorModal({
       lastTime = now;
       elapsed += dt;
 
-      if (animPresetRef.current === 'turn' && !orbitRef.current.dragging) {
-        orbitRef.current.yaw += dt * 0.85;
-      }
+      if (!contextLost) {
+        if (animPresetRef.current === 'turn' && !orbitRef.current.dragging) {
+          orbitRef.current.yaw += dt * 0.85;
+        }
 
-      const rig = rigRef.current;
-      if (rig) {
-        rig.group.rotation.y = orbitRef.current.yaw;
-        updatePlayerAvatar(rig, dt, elapsed, {
-          speed: 0,
-          isSprinting: false,
-          isGrounded: true,
-          forcePreview: animPresetRef.current,
-        });
-      }
+        const rig = rigRef.current;
+        if (rig) {
+          rig.group.rotation.y = orbitRef.current.yaw;
+          updatePlayerAvatar(rig, dt, elapsed, {
+            speed: 0,
+            isSprinting: false,
+            isGrounded: true,
+            forcePreview: animPresetRef.current,
+          });
+        }
 
-      camera.position.set(0, camYRef.current, zoomRef.current);
-      camera.lookAt(0, camYRef.current - 0.08, 0);
-      renderer?.render(scene, camera);
+        camera.position.set(0, camYRef.current, zoomRef.current);
+        camera.lookAt(0, camYRef.current - 0.08, 0);
+        renderer?.render(scene, camera);
+      }
       frameId = requestAnimationFrame(tick);
     };
     frameId = requestAnimationFrame(tick);
@@ -210,8 +232,12 @@ export function CharacterCreatorModal({
     return () => {
       cancelAnimationFrame(frameId);
       window.removeEventListener('resize', onResize);
+      renderer?.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer?.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       rigRef.current?.dispose();
       rigRef.current = null;
+      envTex?.dispose();
+      scene.environment = null;
       pedGeo.dispose();
       pedMat.dispose();
       rimRingGeo.dispose();
@@ -398,6 +424,15 @@ export function CharacterCreatorModal({
           }}
           className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
         />
+        {previewLost && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0a0f17]/95 p-6 text-center">
+            <CharacterPortraitBadge profile={{ ...activeProfile, appearance: draft }} className="w-28 h-28 rounded-xl border border-[#e8cf9b]/60 mb-4" />
+            <p className="font-display text-lg text-[#f3dfb6]">Live 3D Preview Paused</p>
+            <p className="mt-1 max-w-xs text-xs text-white/65">
+              This device temporarily paused the second 3D viewport. Your edits still save and appear immediately inside the world.
+            </p>
+          </div>
+        )}
 
         {/* Preview controls bar */}
         <div className="absolute bottom-3 inset-x-3 sm:inset-x-5 z-10 flex flex-wrap items-center justify-between gap-2 bg-[#090d14]/88 border border-[#d8b468]/30 rounded-lg px-3 py-2">
@@ -471,19 +506,28 @@ export function CharacterCreatorModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-6 border-b border-white/10 bg-[#090c12]">
-          {(['profiles', 'hair', 'face', 'body', 'outfit', 'extras'] as CreatorTab[]).map((t) => (
+        <div className="flex overflow-x-auto border-b border-white/10 bg-[#090c12]">
+          {(
+            [
+              ['profiles', 'Saved'],
+              ['hair', 'Hair'],
+              ['face', 'Face'],
+              ['body', 'Body'],
+              ['outfit', 'Outfit'],
+              ['extras', 'Extras'],
+            ] as Array<[CreatorTab, string]>
+          ).map(([t, label]) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`py-2.5 text-[10px] font-mono-tech uppercase tracking-[0.08em] transition-colors cursor-pointer border-b-2 ${
+              className={`flex-1 min-w-[58px] whitespace-nowrap py-2.5 px-2 text-[10px] font-mono-tech uppercase tracking-[0.08em] transition-colors cursor-pointer border-b-2 ${
                 tab === t
                   ? 'border-[#e8cf9b] text-[#f5dfa9] bg-[#e8cf9b]/8 font-semibold'
                   : 'border-transparent text-white/60 hover:text-white'
               }`}
             >
-              {t}
+              {label}
             </button>
           ))}
         </div>
@@ -552,12 +596,10 @@ export function CharacterCreatorModal({
                           : 'border-white/12 bg-white/4 hover:bg-white/8'
                       }`}
                     >
-                      <div
-                        className="w-9 h-9 rounded-full border border-[#e8cf9b]/60 flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: p.portraitTone || p.appearance.primaryColor }}
-                      >
-                        <User className="w-4 h-4 text-[#f8ecd0]" />
-                      </div>
+                      <CharacterPortraitBadge
+                        profile={selected ? { ...p, appearance: draft } : p}
+                        className="w-10 h-10 rounded-full border border-[#e8cf9b]/60 shrink-0"
+                      />
                       <div className="min-w-0">
                         <div className="font-semibold text-white truncate">{p.name}</div>
                         <div className="text-[10px] text-white/60 truncate">{p.title}</div>
@@ -703,7 +745,7 @@ export function CharacterCreatorModal({
               </div>
 
               <div>
-                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Main Hair Colour</div>
+                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Main Hair Color</div>
                 <div className="flex flex-wrap gap-1.5">
                   {HAIR_COLORS.map((c) => (
                     <button
@@ -721,7 +763,7 @@ export function CharacterCreatorModal({
               </div>
 
               <div>
-                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Root &amp; Highlight Colours</div>
+                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Root &amp; Highlight Colors</div>
                 <div className="flex flex-wrap gap-1.5">
                   {HAIR_COLORS.slice(0, 8).map((c) => (
                     <button
@@ -773,7 +815,7 @@ export function CharacterCreatorModal({
               </div>
 
               <div>
-                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Eye Colour</div>
+                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Eye Color</div>
                 <div className="flex flex-wrap gap-2">
                   {EYE_COLORS.map((c) => (
                     <button
@@ -1026,7 +1068,7 @@ export function CharacterCreatorModal({
               </div>
 
               <div>
-                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Primary Garment Colour</div>
+                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Primary Garment Color</div>
                 <div className="flex flex-wrap gap-2">
                   {WARDROBE_SWATCHES.map((hex) => (
                     <button
@@ -1043,7 +1085,7 @@ export function CharacterCreatorModal({
               </div>
 
               <div>
-                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Secondary / Trim Colours</div>
+                <div className="text-[10px] font-mono-tech uppercase text-white/60 mb-1.5">Secondary / Trim Colors</div>
                 <div className="flex flex-wrap gap-1.5">
                   {WARDROBE_SWATCHES.slice(0, 7).map((hex) => (
                     <button

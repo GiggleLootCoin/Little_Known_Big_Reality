@@ -180,7 +180,7 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
       <div className="flex flex-wrap gap-2">
         {QUICK_PROMPTS.map((p, i) => <button key={i} type="button" disabled={loading} onClick={() => void ask(p)} className="rounded-full border border-[#c6a66b]/30 bg-[#c6a66b]/10 px-3 py-2 text-left text-[10px] leading-snug text-[#f5dfb5] hover:bg-[#c6a66b]/20 disabled:opacity-40">{p}</button>)}
       </div>
-      <div className="max-h-[34vh] min-h-[180px] space-y-3 overflow-y-auto rounded-xl border border-white/10 bg-black/25 p-3">
+      <div className="max-h-[34vh] min-h-[180px] space-y-3 overflow-y-auto rounded-xl border border-white/10 bg-black/25 p-3 select-text">
         {messages.map((m, i) => <div key={i} className={m.role === 'user' ? 'ml-5 rounded-xl rounded-br-sm bg-[#8a6b3e]/35 p-3' : 'mr-3 rounded-xl rounded-bl-sm border border-white/8 bg-white/5 p-3'}>
           <div className="mb-1 font-mono-tech text-[9px] uppercase tracking-[0.15em] text-[#e7c98d]">{m.role === 'user' ? 'You' : 'Tap In'}</div>
           <p className="whitespace-pre-wrap text-xs leading-relaxed text-white/85">{m.text || (loading ? 'Opening the archive…' : '')}</p>

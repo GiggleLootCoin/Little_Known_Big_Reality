@@ -71,7 +71,17 @@ import { CinematicLoader } from './components/CinematicLoader';
 import { WorldArchive } from './components/WorldArchive';
 import { TapIn } from './components/TapIn';
 import { CharacterCreatorModal } from './components/CharacterCreatorModal';
+import { CharacterPortraitBadge } from './components/CharacterPortraitBadge';
 import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
+
+const TAP_IN_WORKER_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+
+function getConverseApiBases(): string[] {
+  if (typeof window === 'undefined') return [''];
+  const host = window.location.hostname || '';
+  if (host.endsWith('github.io')) return [TAP_IN_WORKER_API];
+  return ['', TAP_IN_WORKER_API];
+}
 
 const FREQUENCY_PRESETS = [
   { hz: 396, label: '396 Hz · Grounding' },
@@ -414,6 +424,21 @@ export default function App() {
       return curr;
     });
   }, []);
+
+  const handleContinueSave = useCallback(
+    (data: GameSaveData) => {
+      if (data.activeProfileId) {
+        const match = profiles.find((p) => p.id === data.activeProfileId);
+        if (match) {
+          setActiveProfileId(match.id);
+          saveActiveProfileId(match.id);
+          engineRef.current?.setPlayerAppearance(match.appearance, match.id);
+        }
+      }
+      engineRef.current?.continueFromSave(data);
+    },
+    [profiles]
+  );
 
   const cycleQuickAppearance = useCallback(
     (kind: 'hairStyle' | 'hairColor' | 'outfitStyle', dir: 1 | -1) => {
@@ -837,45 +862,59 @@ export default function App() {
 
     try {
       const current = snapRef.current;
-      const res = await fetch('/api/converse/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: ch ? ch.name : guest!.name,
-          role: ch ? ch.role : `${guest!.role} (${guest!.yearLabel})`,
-          realm: ch ? REALM_META[ch.realm].name : guest!.eraTitle,
-          personaPrompt: ch ? ch.personaPrompt : guest!.personaPrompt,
-          message: trimmed,
-          history,
-          context: {
-            recordsFound: current.discoveredIds.length,
-            treasuresFound: current.artifactIds.length,
-            figuresMet: current.metIds.length,
-          },
-        }),
-      });
+      const payload = {
+        name: ch ? ch.name : guest!.name,
+        role: ch ? ch.role : `${guest!.role} (${guest!.yearLabel})`,
+        realm: ch ? REALM_META[ch.realm].name : guest!.eraTitle,
+        personaPrompt: ch ? ch.personaPrompt : guest!.personaPrompt,
+        message: trimmed,
+        history,
+        context: {
+          recordsFound: current.discoveredIds.length,
+          treasuresFound: current.artifactIds.length,
+          figuresMet: current.metIds.length,
+        },
+      };
 
-      if (!res.ok || !res.body) {
-        // Fallback to standard converse endpoint if stream fails
-        const fallbackRes = await fetch('/api/converse', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: ch ? ch.name : guest!.name,
-            role: ch ? ch.role : `${guest!.role} (${guest!.yearLabel})`,
-            realm: ch ? REALM_META[ch.realm].name : guest!.eraTitle,
-            personaPrompt: ch ? ch.personaPrompt : guest!.personaPrompt,
-            message: trimmed,
-            history,
-            context: {
-              recordsFound: current.discoveredIds.length,
-              treasuresFound: current.artifactIds.length,
-              figuresMet: current.metIds.length,
-            },
-          }),
-        });
+      const bases = getConverseApiBases();
+      let res: Response | null = null;
+      for (const base of bases) {
+        try {
+          const attempt = await fetch(`${base}/api/converse/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (attempt.ok && attempt.body) {
+            res = attempt;
+            break;
+          }
+        } catch {
+          // Try next configured backend
+        }
+      }
+
+      if (!res || !res.body) {
+        let fallbackRes: Response | null = null;
+        let lastErr: unknown = new Error('Unable to converse right now.');
+        for (const base of bases) {
+          try {
+            const attempt = await fetch(`${base}/api/converse`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            if (attempt.ok) {
+              fallbackRes = attempt;
+              break;
+            }
+            lastErr = new Error(`Backend responded with ${attempt.status}`);
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (!fallbackRes) throw lastErr;
         const fallbackData = await fallbackRes.json();
-        if (!fallbackRes.ok) throw new Error(fallbackData.error || 'Unable to converse.');
         setChatByChar((prev) => ({
           ...prev,
           [targetId]: [
@@ -1183,7 +1222,7 @@ export default function App() {
               <li>4. If WebGL still fails, restart the phone and try again; some browser or graphics-driver states temporarily disable WebGL.</li>
             </ol>
           </section>
-          <p className="text-center text-[10px] text-white/40">This recovery screen appears only when the 3D renderer fails to initialise.</p>
+          <p className="text-center text-[10px] text-white/40">This recovery screen appears only when the 3D renderer fails to initialize.</p>
         </div>
       </main>
     );
@@ -1194,7 +1233,7 @@ export default function App() {
       {/* Isolated WebGL Canvas Container */}
       <div
         ref={mountRef}
-        className={`absolute inset-0 w-full h-full ${
+        className={`absolute inset-0 w-full h-full touch-none select-none ${
           snap.pointerLocked ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
         }`}
         aria-label="Interactive 3D sanctuary viewport"
@@ -1270,7 +1309,7 @@ export default function App() {
                 {savedGame ? (
                   <button
                     type="button"
-                    onClick={() => engineRef.current?.continueFromSave(savedGame)}
+                    onClick={() => handleContinueSave(savedGame)}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-md border border-[#f5dfa9] bg-[#d8b468] text-[#090c12] font-body text-[12px] font-bold tracking-[0.16em] uppercase shadow-[0_8px_24px_rgba(216,180,104,0.38)] hover:bg-[#f2d68a] cursor-pointer text-left"
                   >
                     <Compass className="w-4 h-4 shrink-0" />
@@ -1312,7 +1351,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    if (savedGame) handleContinueSave(savedGame);
                     else engineRef.current?.startExperience();
                     setJournalTab('tap-in');
                     setJournalOpen(true);
@@ -1326,7 +1365,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    if (savedGame) handleContinueSave(savedGame);
                     else engineRef.current?.startExperience();
                     setJournalTab('archives');
                     setJournalOpen(true);
@@ -1340,7 +1379,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                    if (savedGame) handleContinueSave(savedGame);
                     else engineRef.current?.startExperience();
                     setRealmsOpen(true);
                   }}
@@ -1419,12 +1458,10 @@ export default function App() {
                             : 'border-white/12 bg-white/5 hover:border-[#d8b468]/55'
                         }`}
                       >
-                        <div
-                          className="w-9 h-9 rounded border border-white/25 flex items-center justify-center mb-1"
-                          style={{ backgroundColor: p.portraitTone || p.appearance.primaryColor }}
-                        >
-                          <User className="w-4 h-4 text-[#fff3d2]" />
-                        </div>
+                        <CharacterPortraitBadge
+                          profile={p}
+                          className="w-9 h-9 rounded border border-white/25 mb-1"
+                        />
                         <span className="text-[9px] text-white/90 truncate w-full text-center font-medium">
                           {p.name.split(' ')[0]}
                         </span>
@@ -1436,29 +1473,29 @@ export default function App() {
                 {/* Quick Live 3D Appearance Cyclers */}
                 <div className="space-y-1.5 text-[10px]">
                   <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
-                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Previous hair style">◀</button>
                     <span className="truncate text-white/90 font-medium">
                       Hair: {HAIR_STYLES.find((h) => h.id === activeProfile.appearance.hairStyle)?.label || 'Flowing'}
                     </span>
-                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Next hair style">▶</button>
                   </div>
                   <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
-                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Previous hair color">◀</button>
                     <span className="flex items-center gap-1.5 truncate text-white/90 font-medium">
-                      Colour:
+                      Color:
                       <span
                         className="w-3 h-3 rounded-full border border-white/40 inline-block"
                         style={{ backgroundColor: activeProfile.appearance.hairColor }}
                       />
                     </span>
-                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('hairColor', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Next hair color">▶</button>
                   </div>
                   <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/5 border border-white/10">
-                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">◀</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', -1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Previous outfit style">◀</button>
                     <span className="truncate text-white/90 font-medium">
                       Outfit: {OUTFIT_STYLES.find((o) => o.id === activeProfile.appearance.outfitStyle)?.label || 'Explorer'}
                     </span>
-                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer">▶</button>
+                    <button type="button" onClick={() => cycleQuickAppearance('outfitStyle', 1)} className="px-1.5 text-[#e8cf9b] cursor-pointer" aria-label="Next outfit style">▶</button>
                   </div>
                 </div>
               </div>
@@ -1527,10 +1564,10 @@ export default function App() {
 
             <div className="flex items-center gap-2">
               {[
-                { label: 'Journal', icon: BookOpen, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setJournalOpen(true); } },
+                { label: 'Journal', icon: BookOpen, action: () => { if (savedGame) handleContinueSave(savedGame); else engineRef.current?.startExperience(); setJournalOpen(true); } },
                 { label: 'Guide', icon: HelpCircle, action: () => setHowToPlayOpen(true) },
-                { label: 'Tap In', icon: Zap, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setJournalTab('tap-in'); setJournalOpen(true); } },
-                { label: 'Map', icon: Globe, action: () => { if (savedGame) engineRef.current?.continueFromSave(savedGame); else engineRef.current?.startExperience(); setRealmsOpen(true); } },
+                { label: 'Tap In', icon: Zap, action: () => { if (savedGame) handleContinueSave(savedGame); else engineRef.current?.startExperience(); setJournalTab('tap-in'); setJournalOpen(true); } },
+                { label: 'Map', icon: Globe, action: () => { if (savedGame) handleContinueSave(savedGame); else engineRef.current?.startExperience(); setRealmsOpen(true); } },
                 { label: 'Avatar', icon: User, action: () => setCreatorOpen(true) },
               ].map((item) => (
                 <button
@@ -1562,7 +1599,7 @@ export default function App() {
             setCreatorOpen(false);
             engineRef.current?.setPlayerAppearance(saved.appearance, saved.id);
             if (snap.mode !== 'playing') {
-              if (savedGame) engineRef.current?.continueFromSave(savedGame);
+              if (savedGame) handleContinueSave(savedGame);
               else engineRef.current?.startExperience();
             }
             engineRef.current?.setCameraMode('cinematic');
@@ -2713,9 +2750,9 @@ export default function App() {
                   </div>
                 )}
 
-                {journalTab === 'archives' && <WorldArchive onSummonGuest={(year, person) => { void handleTimeJump(undefined, year, person); }} />}
+                {journalTab === 'archives' && <WorldArchive onSummonGuest={(year, person) => { setJournalOpen(false); void handleTimeJump(undefined, year, person); }} />}
 
-                {journalTab === 'tap-in' && <TapIn onSummonGuest={(year, person) => { void handleTimeJump(undefined, year, person); }} />}
+                {journalTab === 'tap-in' && <TapIn onSummonGuest={(year, person) => { setJournalOpen(false); void handleTimeJump(undefined, year, person); }} />}
 
                 {journalTab === 'records' && (
                   <div className="divide-y divide-white/8">
@@ -2835,7 +2872,7 @@ export default function App() {
                       </div>
 
                       {/* Conversation transcript */}
-                      <div ref={chatScrollRef} className="max-h-56 overflow-y-auto space-y-3.5 pr-1 mb-4">
+                      <div ref={chatScrollRef} className="max-h-56 overflow-y-auto space-y-3.5 pr-1 mb-4 select-text">
                         {activeMessages.map((msg, i) => (
                           <div key={i} className="space-y-1.5">
                             <div
@@ -3263,10 +3300,10 @@ export default function App() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4">
+                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
                     {snap.activeArtifact.description}
                   </p>
-                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
+                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
                     “{snap.activeArtifact.wisdom}”
                   </div>
                 </div>
@@ -3324,10 +3361,10 @@ export default function App() {
                       <div className={`font-mono-tech text-[10px] uppercase tracking-[0.14em] ${accentText} mb-2.5`}>
                         {activeScroll.category} · {activeScroll.frequencyHz} Hz
                       </div>
-                      <p className="text-[14px] font-normal leading-[1.72] text-[#ebe5d9] mb-4">
+                      <p className="text-[14px] font-normal leading-[1.72] text-[#ebe5d9] mb-4 select-text">
                         {activeScroll.content}
                       </p>
-                      <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 mb-4`}>
+                      <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 mb-4 select-text`}>
                         “{activeScroll.reflection}”
                       </div>
                     </>
@@ -3384,10 +3421,10 @@ export default function App() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4">
+                  <p className="text-[14px] font-normal leading-[1.7] text-[#ebe5d9] mb-4 select-text">
                     {snap.activeNode.insight}
                   </p>
-                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10`}>
+                  <div className={`font-display italic text-lg ${accentText} pt-3 border-t border-white/10 select-text`}>
                     “{snap.activeNode.echo}”
                   </div>
                 </div>

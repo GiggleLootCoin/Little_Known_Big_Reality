@@ -210,7 +210,7 @@ export const CinematicLoader: React.FC<CinematicLoaderProps> = ({
         alt=""
         aria-hidden="true"
         className="absolute inset-0 w-full h-full object-cover scale-125 opacity-65 animate-lkbr-bg-drift"
-        style={{ filter: 'blur(20px) saturate(1.3) brightness(0.54)' }}
+        style={{ filter: 'blur(14px) saturate(1.26) brightness(0.56)' }}
       />
 
       {/* Layer 2: Full uncropped animated hero artwork sized to fit above the golden loading bar */}

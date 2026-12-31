@@ -779,7 +779,7 @@ export function buildPlayerAvatar(a: CharacterAppearance): PlayerAvatarRig {
   headGroup.add(hairSwayPivot);
 
   const hairLowerPivot = new THREE.Group();
-  hairLowerPivot.position.set(0, -0.18, -0.08);
+  hairLowerPivot.position.set(0, 0.01, -0.08);
   hairSwayPivot.add(hairLowerPivot);
 
   // Subtle base skull hair wrap (keeps scalp covered beneath layered strands)
@@ -854,10 +854,10 @@ export function buildPlayerAvatar(a: CharacterAppearance): PlayerAvatarRig {
     for (let i = -3; i <= 3; i++) {
       const spread = i * 0.032 * volFactor;
       const pts = [
-        new THREE.Vector3(spread * 0.3, 0.23, -0.065),
-        new THREE.Vector3(spread * 0.9, 0.08, -0.18),
-        new THREE.Vector3(spread * 1.4, -strandDrop * 0.42, -0.24),
-        new THREE.Vector3(spread * 1.8 + Math.sin(i) * 0.03, -strandDrop * 0.85, -0.22),
+        new THREE.Vector3(spread * 0.3, 0.04, -0.065),
+        new THREE.Vector3(spread * 0.9, -0.11, -0.18),
+        new THREE.Vector3(spread * 1.4, -0.19 - strandDrop * 0.42, -0.24),
+        new THREE.Vector3(spread * 1.8 + Math.sin(i) * 0.03, -0.19 - strandDrop * 0.85, -0.22),
       ];
       addStrand(hairLowerPivot, pts, 0.028);
     }
@@ -898,7 +898,7 @@ export function buildPlayerAvatar(a: CharacterAppearance): PlayerAvatarRig {
         const f = s / steps;
         const flare = isBraid ? 0.92 : 1.0 + f * 0.55 * volFactor;
         const px = startX * flare + Math.sin(f * Math.PI * waveFreq + i) * waveAmp * f;
-        const py = 0.21 - f * localDrop;
+        const py = 0.02 - f * localDrop;
         const pz = startZ - f * 0.14 + Math.cos(f * Math.PI * waveFreq + i * 0.7) * waveAmp * 0.85;
         pts.push(new THREE.Vector3(px, py, pz));
       }

@@ -128,7 +128,7 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
       <label className="flex items-center gap-2 rounded-lg border border-white/12 bg-black/20 px-3 py-2">
         <Search className="w-4 h-4 text-white/45"/>
         <input value={search} onChange={(e)=>setSearch(e.target.value)} placeholder="Search the archive..." className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
-        {search && <button onClick={()=>setSearch('')} aria-label="Clear search"><X className="w-4 h-4 text-white/55"/></button>}
+        {search && <button type="button" onClick={()=>setSearch('')} aria-label="Clear search"><X className="w-4 h-4 text-white/55"/></button>}
       </label>
       <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,.82fr)_minmax(0,1.18fr)] gap-3 min-h-[280px]">
         <div className="rounded-lg border border-white/10 bg-black/20 overflow-y-auto max-h-[42vh]">
@@ -139,7 +139,7 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
           ))}
           {books.length===0 && <p className="p-4 text-xs text-white/55">No entries match this search.</p>}
         </div>
-        <article className="rounded-lg border border-[#d7b879]/20 bg-[#15191b]/85 p-4 overflow-y-auto max-h-[42vh]">
+        <article className="rounded-lg border border-[#d7b879]/20 bg-[#15191b]/85 p-4 overflow-y-auto max-h-[42vh] select-text">
           {selected ? <>
             <div className="font-mono-tech text-[9px] tracking-[.16em] uppercase text-[#d7b879]">{selected.category} · {selected.era}</div>
             <h4 className="font-display text-xl text-white mt-2">{selected.title}</h4>
@@ -155,7 +155,7 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
           <span className="text-[10px] text-white/45">{showLibrarian?'Close':'Open conversation'}</span>
         </button>
         {showLibrarian && <div className="px-3 pb-3 space-y-3">
-          <div className="max-h-36 overflow-y-auto space-y-2">{conversation.length===0?<p className="text-[11px] text-white/55">“Ask carefully. A good question can open a thousand doors; a careless answer can close them.”</p>:conversation.map((item,i)=><div key={i} className="space-y-1"><p className="text-[11px] text-[#e8cf9b]">You: {item.q}</p><p className="text-[11px] leading-relaxed text-white/75">Archivist: {item.a}</p></div>)}</div>
+          <div className="max-h-36 overflow-y-auto space-y-2 select-text">{conversation.length===0?<p className="text-[11px] text-white/55">“Ask carefully. A good question can open a thousand doors; a careless answer can close them.”</p>:conversation.map((item,i)=><div key={i} className="space-y-1"><p className="text-[11px] text-[#e8cf9b]">You: {item.q}</p><p className="text-[11px] leading-relaxed text-white/75">Archivist: {item.a}</p></div>)}</div>
           <form onSubmit={(e)=>{e.preventDefault();ask();}} className="flex gap-2"><input value={question} onChange={(e)=>setQuestion(e.target.value)} placeholder="Ask about the builders, libraries, or the Great Year..." className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/30 px-3 py-2 text-xs text-white outline-none"/><button type="submit" disabled={!question.trim() || librarianLoading} className="rounded-md bg-[#d7b879] px-3 py-2 text-xs font-semibold text-[#171513] disabled:opacity-40">{librarianLoading ? 'Opening…' : 'Ask'}</button></form>
           {librarianError && <p className="text-[10px] text-rose-300">{librarianError}</p>}
         </div>}

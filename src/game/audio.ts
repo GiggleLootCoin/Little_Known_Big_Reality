@@ -1306,12 +1306,13 @@ export class HarmonicAudioEngine {
   // --- Ancient Tech Live Hum & Mechanical/Harmonic SFX ---
 
   public setTechHum(hz: number, gain: number): void {
-    if (!this.ctx || !this.techHumOsc || !this.techHumSub || !this.techHumGain || this.isMuted) return;
+    if (!this.ctx || !this.techHumOsc || !this.techHumSub || !this.techHumGain) return;
     const now = this.ctx.currentTime;
     const clampedHz = Math.max(110, Math.min(1000, hz));
     this.techHumOsc.frequency.setTargetAtTime(clampedHz, now, 0.18);
     this.techHumSub.frequency.setTargetAtTime(clampedHz * 0.5, now, 0.18);
-    this.techHumGain.gain.setTargetAtTime(Math.max(0, Math.min(0.09, gain)), now, 0.25);
+    const targetGain = this.isMuted ? 0 : Math.max(0, Math.min(0.09, gain));
+    this.techHumGain.gain.setTargetAtTime(targetGain, now, 0.25);
   }
 
   public playTechDialClick(hz: number): void {

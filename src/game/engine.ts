@@ -1116,6 +1116,9 @@ export class SanctuaryEngine {
   public continueFromSave(data: GameSaveData): void {
     this.audio.init();
     this.audio.playDiscoveryChime(data.musicFrequency || 432, [1, 1.5, 2]);
+    if (data.activeProfileId) {
+      this.activeProfileId = data.activeProfileId;
+    }
     this.discoveredIds = new Set(data.discoveredIds || []);
     this.metIds = new Set(data.metIds || []);
     this.artifactIds = new Set(data.artifactIds || []);
