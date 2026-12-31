@@ -125,6 +125,7 @@ export default function App() {
   const [prologueOpen, setPrologueOpen] = useState(false);
   const [finaleDismissed, setFinaleDismissed] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
 
   // Voice synthesis controls
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -1379,6 +1380,21 @@ export default function App() {
         </div>
       )}
 
+      {howToPlayOpen && (
+        <div className="pointer-events-auto fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/80 p-4">
+          <section className="surface-obsidian w-full max-w-xl rounded-2xl p-5 sm:p-7">
+            <div className="flex items-start justify-between gap-3"><div><p className="font-mono-tech text-[10px] uppercase tracking-[.25em] text-[#e8cf9b]">Explorer's field guide</p><h2 className="mt-2 font-display text-2xl text-white sm:text-3xl">How to play</h2></div><button onClick={() => setHowToPlayOpen(false)} className="rounded-lg p-2 hover:bg-white/10" aria-label="Close guide"><X className="h-5 w-5"/></button></div>
+            <p className="mt-3 text-sm leading-6 text-white/70">This is an open-world 3D exploration game. Wander through the realms, meet people from different eras, investigate landmarks, discover records and secrets, and use Tap In to ask questions or plan adventures.</p>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><strong className="text-sm text-[#e8cf9b]">On Android / touch</strong><p className="mt-1 text-xs leading-5 text-white/70">Use the on-screen left joystick to walk. Drag the scene to look around. Tap nearby action prompts to talk, read, inspect or travel.</p></div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><strong className="text-sm text-[#e8cf9b]">Keyboard / controller</strong><p className="mt-1 text-xs leading-5 text-white/70">WASD move · Shift sprint · E interact · T time travel · R realms · J journal · H hide/show HUD · Space pulse. A connected gamepad is supported.</p></div>
+            </div>
+            <div className="mt-4 rounded-xl border border-[#e8cf9b]/20 bg-[#e8cf9b]/5 p-3"><strong className="text-sm text-[#e8cf9b]">Adventure menu</strong><p className="mt-1 text-xs leading-5 text-white/70">Open the Journal for records and archives, choose Tap In for the living AI guide, use Realms to travel, and approach characters or objects to reveal contextual actions.</p></div>
+            <button onClick={() => setHowToPlayOpen(false)} className="mt-5 w-full rounded-lg bg-[#e8cf9b] px-4 py-3 text-sm font-bold text-[#090c12]">Got it — explore</button>
+          </section>
+        </div>
+      )}
+
       {/* ACTIVE EXPLORATION HUD */}
       {snap.mode === 'playing' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
@@ -1401,6 +1417,7 @@ export default function App() {
               <div className="select-none text-shadow-cinema">
                 <div className="font-display text-xl sm:text-2xl font-semibold tracking-[0.06em] leading-none text-[#ffffff] flex items-center gap-2.5">
                   <span>{realmMeta.name}</span>
+                  <button type="button" onClick={() => setHowToPlayOpen(true)} className={`pointer-events-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[9px] font-mono-tech tracking-wider uppercase ${dockSurface}`} aria-label="Open game controls and guide"><BookOpen className="h-3 w-3"/> Guide & Controls</button>
                   {snap.gamepadConnected && (
                     <span
                       className={`inline-flex items-center gap-1 font-mono-tech text-[9px] tracking-[0.14em] uppercase ${accentText}`}
@@ -3027,7 +3044,7 @@ export default function App() {
           )}
 
           {/* Mobile Touch Virtual Joystick */}
-          {hudVisible && isTouchDevice && (
+          {isTouchDevice && (
             <div
               ref={joystickBaseRef}
               onPointerDown={handleJoyDown}
