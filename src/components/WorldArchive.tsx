@@ -1,17 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { ARCHIVE_BOOKS, ARCHIVE_SECTIONS, ArchiveSection } from '../game/worldArchive';
+import { BookOpen, Search, Landmark, X, MessageCircle, ChevronRight } from 'lucide-react';
 
 const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
-import { ARCHIVE_BOOKS, ARCHIVE_SECTIONS, ArchiveSection } from '../game/worldArchive';
-import { BookOpen, Search, Landmark, ScrollText, X, MessageCircle, ChevronRight } from 'lucide-react';
-
-const LIBRARIAN_REPLIES: { terms: string[]; reply: string }[] = [
-  { terms: ['ziggurat', 'build', 'brick', 'ramp', 'foundation'], reply: 'Begin with the ground, not the summit. Survey the footprint, test the soil, protect the core from water, make consistent bricks and keep a record of every course. I can guide you through the master builders’ methods, materials and hidden techniques.' },
-  { terms: ['alexandria', 'library', 'scroll', 'book'], reply: 'A library is more than shelves. It is people, catalogues, copying rooms, translation, debate and discovery. Alexandria’s great halls are open to explorers; its deeper stacks hold scrolls, lost works and knowledge gathered across the ages.' },
-  { terms: ['vatican'], reply: 'Beyond the monumental reading hall lies a vast archive of manuscripts, maps and books. The Vatican’s time-travelling librarians can guide you through its hidden collections and open the right volume for your journey.' },
-  { terms: ['25,920', '25920', 'precession', 'great year', 'clock'], reply: 'The Great Year is the world’s 25,920-year clock: twelve ages of 2,160 years. Its turning governs the ancient observatories, calendars, gates and age-memories. Ask me to open any age and trace its hidden connections.' },
-  { terms: ['area 15', 'area15', 'martian', 'alien', 'ufo'], reply: 'You will find people here, and only people. Explore the hangars, laboratories, aircraft, prototypes and sealed research wings. The mysteries are human projects, hidden knowledge and technologies still waiting to be understood.' },
-  { terms: ['truth', 'proof', 'evidence', 'lie'], reply: 'Ask for the original account, the deeper record, the people involved and the hidden connections. Follow each lead as far as it goes; the archive is built for curiosity, difficult questions and discoveries that change the direction of an expedition.' },
-];
 
 export function WorldArchive() {
   const [section, setSection] = useState<ArchiveSection>('ziggurat');
@@ -145,7 +136,7 @@ export function WorldArchive() {
         </button>
         {showLibrarian && <div className="px-3 pb-3 space-y-3">
           <div className="max-h-36 overflow-y-auto space-y-2">{conversation.length===0?<p className="text-[11px] text-white/55">“Ask carefully. A good question can open a thousand doors; a careless answer can close them.”</p>:conversation.map((item,i)=><div key={i} className="space-y-1"><p className="text-[11px] text-[#e8cf9b]">You: {item.q}</p><p className="text-[11px] leading-relaxed text-white/75">Archivist: {item.a}</p></div>)}</div>
-          <form onSubmit={(e)=>{e.preventDefault();ask();}} className="flex gap-2"><input value={question} onChange={(e)=>setQuestion(e.target.value)} placeholder="Ask about the builders, libraries, or the Great Year..." className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/30 px-3 py-2 text-xs text-white outline-none"/><button type="submit" disabled={!question.trim() || librarianLoading} className="rounded-md bg-[#d7b879] px-3 py-2 text-xs font-semibold text-[#171513] disabled:opacity-40"{librarianLoading ? 'Opening…' : 'Ask'}</button></form>
+          <form onSubmit={(e)=>{e.preventDefault();ask();}} className="flex gap-2"><input value={question} onChange={(e)=>setQuestion(e.target.value)} placeholder="Ask about the builders, libraries, or the Great Year..." className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/30 px-3 py-2 text-xs text-white outline-none"/><button type="submit" disabled={!question.trim() || librarianLoading} className="rounded-md bg-[#d7b879] px-3 py-2 text-xs font-semibold text-[#171513] disabled:opacity-40">{librarianLoading ? 'Opening…' : 'Ask'}</button></form>
           {librarianError && <p className="text-[10px] text-rose-300">{librarianError}</p>}
         </div>}
       </div>
