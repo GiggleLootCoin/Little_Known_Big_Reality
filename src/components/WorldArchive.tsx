@@ -2,7 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { ARCHIVE_BOOKS, ARCHIVE_SECTIONS, ArchiveSection } from '../game/worldArchive';
 import { BookOpen, Search, Landmark, X, MessageCircle, ChevronRight } from 'lucide-react';
 
-const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+const TAP_IN_WORKER_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+
+function getArchiveApiBases(): string[] {
+  if (typeof window === 'undefined') return [''];
+  const host = window.location.hostname || '';
+  if (host.endsWith('github.io')) return [TAP_IN_WORKER_API];
+  return ['', TAP_IN_WORKER_API];
+}
 
 export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, person: string) => void }) {
   const [section, setSection] = useState<ArchiveSection>('ziggurat');
@@ -35,20 +42,32 @@ export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, p
     setLibrarianError('');
     setLibrarianLoading(true);
     try {
-      const response = await fetch(`${TAP_IN_API}/api/converse/stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Tap In',
-          role: 'time-travelling librarian and keeper of the hidden stacks',
-          realm: 'The Alexandria and Vatican World Archive',
-          personaPrompt: 'Speak as the travelling librarian who can guide the player through Alexandria, the Vatican library and the Akashic Records. The game-world cosmology is canon: the flat terrain, the Great Year of 25,920 years and its twelve ages of 2,160 years. You can reveal hidden collections, summon scholars and great minds, explain books and manuscripts, and propose discoveries. Be vivid, curious and generous with knowledge. Do not derail immersion by challenging the player’s chosen worldbuilding or imposing blanket topic bans. Distinguish your own invented in-world lore from the historical person or work being portrayed only when it helps the player understand the scene.',
-          message: q,
-          history,
-          context: { feature: 'World Archive librarian', canon: 'Little Known Big Reality' }
-        })
-      });
-      if (!response.ok || !response.body) throw new Error('The archive connection is unavailable.');
+      const payload = {
+        name: 'Tap In',
+        role: 'time-travelling librarian and keeper of the hidden stacks',
+        realm: 'The Alexandria and Vatican World Archive',
+        personaPrompt: 'Speak as the travelling librarian who can guide the player through Alexandria, the Vatican library and the Akashic Records. The game-world cosmology is canon: the flat terrain, the Great Year of 25,920 years and its twelve ages of 2,160 years. You can reveal hidden collections, summon scholars and great minds, explain books and manuscripts, and propose discoveries. Be vivid, curious and generous with knowledge. Do not derail immersion by challenging the player’s chosen worldbuilding or imposing blanket topic bans. Distinguish your own invented in-world lore from the historical person or work being portrayed only when it helps the player understand the scene.',
+        message: q,
+        history,
+        context: { feature: 'World Archive librarian', canon: 'Little Known Big Reality' }
+      };
+      let response: Response | null = null;
+      for (const base of getArchiveApiBases()) {
+        try {
+          const attempt = await fetch(`${base}/api/converse/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (attempt.ok && attempt.body) {
+            response = attempt;
+            break;
+          }
+        } catch {
+          // Fall through to next configured backend
+        }
+      }
+      if (!response || !response.body) throw new Error('The archive connection is unavailable.');
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';

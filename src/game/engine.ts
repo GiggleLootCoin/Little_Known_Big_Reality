@@ -27,6 +27,7 @@ import {
 import { buildDualWorld, NodeVisual, WorldRefs } from './geometry';
 import { ArtifactVisual, LibraryLecternVisual, TechStationVisual } from './realms';
 import { generateProceduralTextures, ProceduralTexturePack } from './textures';
+import type { GameSaveData, GraphicsQuality } from './saveSystem';
 
 export interface EngineCallbacks {
   onStateChange: (snapshot: EngineSnapshot) => void;
@@ -398,6 +399,8 @@ export class SanctuaryEngine {
   private audio = new HarmonicAudioEngine();
 
   private isSoftwareGl = false;
+  private graphicsQuality: GraphicsQuality = 'high';
+  private useComposer = true;
   private frameId = 0;
   private lastTime = 0;
   private elapsed = 0;
@@ -425,11 +428,16 @@ export class SanctuaryEngine {
 
   private playerPos = new THREE.Vector3(0, SURFACE_Y + 1.72, 11.4);
   private playerVel = new THREE.Vector3();
+  private verticalVel = 0;
+  private jumpOffset = 0;
+  private isGrounded = true;
   private yaw = 0;
   private pitch = 0.04;
   private targetYaw = 0;
   private targetPitch = 0.04;
   private currentFov = 58;
+  private lookSensitivity = 1.0;
+  private invertY = false;
 
   private transitioning = false;
   private transitionProgress = 0;
@@ -479,6 +487,7 @@ export class SanctuaryEngine {
 
   private keys = new Set<string>();
   private joystick = { x: 0, y: 0 };
+  private touchSprint = false;
   private isDragging = false;
   private pointerLocked = false;
   private uiBlockingPointer = false;
@@ -901,6 +910,11 @@ export class SanctuaryEngine {
       return;
     }
 
+    if (code === 'KeyF') {
+      this.jump();
+      return;
+    }
+
     if (code === 'KeyE') {
       if (this.hasActiveCard()) {
         this.closeOverlay();
@@ -956,9 +970,10 @@ export class SanctuaryEngine {
     if (this.mode !== 'playing') return;
 
     if (this.pointerLocked) {
-      const sens = 0.0022;
+      const sens = 0.0022 * this.lookSensitivity;
+      const ySign = this.invertY ? -1 : 1;
       this.targetYaw -= e.movementX * sens;
-      this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - e.movementY * sens));
+      this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - e.movementY * sens * ySign));
       // Immediate camera feedback for zero pointer-lock lag
       this.yaw = this.targetYaw;
       this.pitch = this.targetPitch;
@@ -974,9 +989,10 @@ export class SanctuaryEngine {
 
     if (this.enteringFromTitle) this.enteringFromTitle = false;
 
-    const sens = 0.0048;
+    const sens = 0.0048 * this.lookSensitivity;
+    const ySign = this.invertY ? -1 : 1;
     this.targetYaw -= dx * sens;
-    this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - dy * sens));
+    this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - dy * sens * ySign));
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -1047,11 +1063,192 @@ export class SanctuaryEngine {
     this.enteringFromTitle = true;
     this.enterProgress = 0;
     this.playerPos.set(0, SURFACE_Y + 1.72, 11.4);
+    this.verticalVel = 0;
+    this.jumpOffset = 0;
+    this.isGrounded = true;
     this.yaw = 0;
     this.targetYaw = 0;
     this.pitch = 0.05;
     this.targetPitch = 0.05;
     this.emitState(true);
+  }
+
+  public startNewAdventure(): void {
+    this.discoveredIds.clear();
+    this.metIds.clear();
+    this.artifactIds.clear();
+    this.discoveredTechIds.clear();
+    this.masteredTechIds.clear();
+    for (const n of this.world.nodes) n.discovered = false;
+    for (const c of this.world.characters) c.met = false;
+    for (const a of this.world.artifacts) a.discovered = false;
+    for (const t of this.world.techStations) {
+      t.mastered = false;
+      t.activeHz = t.def.defaultHz;
+      t.powerLevel = 0.4;
+      t.holoUniforms.uFreq.value = t.def.defaultHz;
+      t.holoUniforms.uPower.value = 0.4;
+      t.holoUniforms.uMastered.value = 0;
+      this.techFrequencies[t.def.id] = t.def.defaultHz;
+      this.techPowerLevels[t.def.id] = 0.4;
+    }
+    this.realm = 'surface';
+    this.realmBlend = 0;
+    this.targetBlend = 0;
+    this.summonedGuest = null;
+    if (this.world.timeGuest?.group) this.world.timeGuest.group.visible = false;
+    this.syncRealmVisibility();
+    this.audio.setRealm('surface');
+    this.mode = 'title';
+    this.startExperience();
+  }
+
+  public continueFromSave(data: GameSaveData): void {
+    this.audio.init();
+    this.audio.playDiscoveryChime(data.musicFrequency || 432, [1, 1.5, 2]);
+    this.discoveredIds = new Set(data.discoveredIds || []);
+    this.metIds = new Set(data.metIds || []);
+    this.artifactIds = new Set(data.artifactIds || []);
+    this.discoveredTechIds = new Set(data.discoveredTechIds || []);
+    this.masteredTechIds = new Set(data.masteredTechIds || []);
+    this.techFrequencies = { ...(data.techFrequencies || {}) };
+    this.techPowerLevels = { ...(data.techPowerLevels || {}) };
+
+    for (const n of this.world.nodes) n.discovered = this.discoveredIds.has(n.def.id);
+    for (const c of this.world.characters) c.met = this.metIds.has(c.def.id);
+    for (const a of this.world.artifacts) a.discovered = this.artifactIds.has(a.def.id);
+    for (const t of this.world.techStations) {
+      const hz = this.techFrequencies[t.def.id];
+      const pw = this.techPowerLevels[t.def.id];
+      if (typeof hz === 'number') {
+        t.activeHz = hz;
+        t.holoUniforms.uFreq.value = hz;
+      }
+      if (typeof pw === 'number') {
+        t.powerLevel = pw;
+        t.holoUniforms.uPower.value = pw;
+      }
+      t.mastered = this.masteredTechIds.has(t.def.id);
+      t.holoUniforms.uMastered.value = t.mastered ? 1.0 : 0.0;
+    }
+
+    const validRealm: RealmLayer = REALM_META[data.realm] ? data.realm : 'surface';
+    this.realm = validRealm;
+    this.realmBlend = validRealm === 'hidden' ? 1 : 0;
+    this.targetBlend = this.realmBlend;
+    this.syncRealmVisibility();
+    this.audio.setRealm(validRealm);
+    this.audio.setMusicFrequency(data.musicFrequency || 432);
+    this.audio.setVolumes(data.musicVolume ?? 0.72, data.sfxVolume ?? 0.8);
+    this.audio.setMuted(Boolean(data.muted));
+
+    const meta = REALM_META[validRealm];
+    this.playerPos.set(
+      Number.isFinite(data.playerPos?.[0]) ? data.playerPos[0] : meta.spawnPos[0],
+      meta.floorY + 1.72,
+      Number.isFinite(data.playerPos?.[2]) ? data.playerPos[2] : meta.spawnPos[2]
+    );
+    this.verticalVel = 0;
+    this.jumpOffset = 0;
+    this.isGrounded = true;
+    this.yaw = Number.isFinite(data.yaw) ? data.yaw : meta.spawnYaw;
+    this.targetYaw = this.yaw;
+    this.pitch = Number.isFinite(data.pitch) ? Math.max(-0.68, Math.min(0.75, data.pitch)) : 0.04;
+    this.targetPitch = this.pitch;
+    this.mode = 'playing';
+    this.enteringFromTitle = false;
+    this.emitState(true);
+  }
+
+  public getSaveSnapshot(): GameSaveData {
+    const vols = this.audio.getVolumes();
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      realm: this.realm,
+      playerPos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
+      yaw: this.yaw,
+      pitch: this.pitch,
+      discoveredIds: Array.from(this.discoveredIds),
+      metIds: Array.from(this.metIds),
+      artifactIds: Array.from(this.artifactIds),
+      discoveredTechIds: Array.from(this.discoveredTechIds),
+      masteredTechIds: Array.from(this.masteredTechIds),
+      techFrequencies: { ...this.techFrequencies },
+      techPowerLevels: { ...this.techPowerLevels },
+      musicFrequency: this.audio.getMusicFrequency(),
+      musicVolume: vols.music,
+      sfxVolume: vols.sfx,
+      muted: this.audio.getMuted(),
+    };
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    if (!this.renderer || this.disposed) return;
+    const rawDpr = window.devicePixelRatio || 1;
+    if (this.isSoftwareGl || quality === 'low') {
+      this.renderer.setPixelRatio(Math.min(rawDpr, 1.0));
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.useComposer = false;
+    } else if (quality === 'medium') {
+      this.renderer.setPixelRatio(Math.min(rawDpr, 1.25));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.useComposer = Boolean(this.composer);
+    } else if (quality === 'high') {
+      this.renderer.setPixelRatio(Math.min(rawDpr, 1.75));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.useComposer = Boolean(this.composer);
+    } else {
+      // cinematic
+      this.renderer.setPixelRatio(Math.min(rawDpr, 2.0));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.useComposer = Boolean(this.composer);
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+    try {
+      if (this.composer && this.useComposer) {
+        this.composer.setSize(width, height);
+      }
+    } catch {
+      this.useComposer = false;
+    }
+    const meta = REALM_META[this.realm];
+    if (this.cloudGroup) {
+      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme && quality !== 'low';
+    }
+  }
+
+  public setControlSettings(opts: { lookSensitivity?: number; invertY?: boolean }): void {
+    if (typeof opts.lookSensitivity === 'number' && Number.isFinite(opts.lookSensitivity)) {
+      this.lookSensitivity = Math.max(0.4, Math.min(2.2, opts.lookSensitivity));
+    }
+    if (typeof opts.invertY === 'boolean') {
+      this.invertY = opts.invertY;
+    }
+  }
+
+  public setTouchSprint(active: boolean): void {
+    this.touchSprint = active;
+  }
+
+  public jump(): void {
+    if (this.mode !== 'playing' || this.sittingAtFire || this.transitioning) return;
+    if (!this.isGrounded) return;
+    this.isGrounded = false;
+    this.verticalVel = 6.2;
+    this.audio.init();
+    this.audio.playFootstep(
+      this.realm === 'beyondIce' ? 'ice' : this.realm === 'surface' ? 'grass' : 'stone',
+      true
+    );
   }
 
   public setJoystickInput(x: number, y: number): void {
@@ -1515,11 +1712,12 @@ export class SanctuaryEngine {
       return;
     }
 
-    if (this.composer) {
+    if (this.useComposer && this.composer) {
       try {
         this.composer.render();
       } catch {
         this.composer = null;
+        this.useComposer = false;
         this.renderer.render(this.scene, this.camera);
       }
     } else {
@@ -1670,8 +1868,12 @@ export class SanctuaryEngine {
         const lookY = dead(pad.axes[3] || 0);
         if (Math.abs(lookX) > 0 || Math.abs(lookY) > 0) {
           if (this.enteringFromTitle) this.enteringFromTitle = false;
-          this.targetYaw -= lookX * 2.4 * dt;
-          this.targetPitch = Math.max(-0.68, Math.min(0.75, this.targetPitch - lookY * 1.9 * dt));
+          const ySign = this.invertY ? -1 : 1;
+          this.targetYaw -= lookX * 2.4 * this.lookSensitivity * dt;
+          this.targetPitch = Math.max(
+            -0.68,
+            Math.min(0.75, this.targetPitch - lookY * 1.9 * this.lookSensitivity * ySign * dt)
+          );
         }
         gpSprint = Boolean(pad.buttons[7]?.pressed || pad.buttons[10]?.pressed); // RT / R2 or L3
 
@@ -1738,7 +1940,8 @@ export class SanctuaryEngine {
     if (_move.lengthSq() > 1) _move.normalize();
 
     const isSprinting =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || gpSprint) && _move.lengthSq() > 0.05;
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || gpSprint || this.touchSprint) &&
+      _move.lengthSq() > 0.05;
     const moveSpeed = isSprinting ? 10.2 : 6.1;
     const dampRate = _move.lengthSq() > 0.02 ? 18.0 : 14.0;
 
@@ -1747,6 +1950,20 @@ export class SanctuaryEngine {
 
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
+
+    // Smooth NPC collision push-out so player glides cleanly around characters
+    for (const c of this.world.characters) {
+      if (c.def.realm !== this.realm) continue;
+      const dx = this.playerPos.x - c.def.position[0];
+      const dz = this.playerPos.z - c.def.position[2];
+      const d = Math.hypot(dx, dz);
+      const minDist = 0.78;
+      if (d > 0.001 && d < minDist) {
+        const push = (minDist - d) / d;
+        this.playerPos.x += dx * push;
+        this.playerPos.z += dz * push;
+      }
+    }
 
     // Responsive smooth FOV boost while sprinting
     const targetFov = isSprinting ? 62.5 : 58;
@@ -1759,13 +1976,34 @@ export class SanctuaryEngine {
     const speedMag = Math.hypot(this.playerVel.x, this.playerVel.z);
     const meta = REALM_META[this.realm];
     const groundY = meta.floorY;
-    const bob = Math.sin(this.elapsed * (isSprinting ? 10.5 : 7.8)) * Math.min(1, speedMag / 5.5) * 0.036;
-    this.playerPos.y = groundY + 1.72 + bob;
+
+    // Real vertical velocity, gravity & landing cushion
+    if (!this.isGrounded || this.jumpOffset > 0 || this.verticalVel > 0) {
+      this.verticalVel -= 18.5 * dt;
+      this.jumpOffset += this.verticalVel * dt;
+      if (this.jumpOffset <= 0) {
+        this.jumpOffset = 0;
+        if (this.verticalVel < -2.5) {
+          this.audio.playFootstep(
+            this.realm === 'beyondIce' ? 'ice' : this.realm === 'surface' ? 'stone' : 'grass',
+            false
+          );
+        }
+        this.verticalVel = 0;
+        this.isGrounded = true;
+      }
+    }
+
+    const bob =
+      this.isGrounded
+        ? Math.sin(this.elapsed * (isSprinting ? 10.5 : 7.8)) * Math.min(1, speedMag / 5.5) * 0.036
+        : 0;
+    this.playerPos.y = groundY + 1.72 + this.jumpOffset + bob;
 
     const pDist = Math.hypot(this.playerPos.x, this.playerPos.z);
 
     // Sync realistic footsteps to actual stride distance & surface material
-    if (speedMag > 0.45 && !this.sittingAtFire) {
+    if (this.isGrounded && speedMag > 0.45 && !this.sittingAtFire) {
       this.strideAccum += speedMag * dt;
       const strideLen = isSprinting ? 1.52 : 1.75;
       if (this.strideAccum >= strideLen) {
@@ -2360,16 +2598,8 @@ export class SanctuaryEngine {
     const meta = REALM_META[this.realm];
     const rate = 3.6;
 
-    // Keep every realm completely clear of atmospheric fog/haze
-    if (meta.fogDensity > 0) {
-      if (!(this.scene.fog instanceof THREE.FogExp2)) {
-        this.scene.fog = new THREE.FogExp2(meta.fogColor, meta.fogDensity);
-      } else {
-        _colorA.setHex(meta.fogColor);
-        this.scene.fog.color.lerp(_colorA, Math.min(1, dt * rate));
-        this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, meta.fogDensity, rate, dt);
-      }
-    } else if (this.scene.fog !== null) {
+    // Unconditional zero atmospheric fog/haze everywhere for a crystal-clear world
+    if (this.scene.fog !== null) {
       this.scene.fog = null;
     }
 
@@ -2380,7 +2610,7 @@ export class SanctuaryEngine {
 
     this.skyDome.visible = meta.hasSkyDome;
     if (this.cloudGroup) {
-      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme;
+      this.cloudGroup.visible = meta.hasSkyDome && !meta.isDarkTheme && this.graphicsQuality !== 'low';
     }
     const skyMat = this.skyDome.material as THREE.ShaderMaterial;
     if (skyMat?.uniforms?.uTop) {
@@ -2432,16 +2662,7 @@ export class SanctuaryEngine {
       dt
     );
     if (this.bloomPass) {
-      const bloomEnabled = meta.bloomStrength > 0.01;
-      this.bloomPass.enabled = bloomEnabled;
-      if (bloomEnabled) {
-        this.bloomPass.strength = THREE.MathUtils.damp(
-          this.bloomPass.strength,
-          meta.bloomStrength + this.finaleIntensity * 0.12,
-          rate,
-          dt
-        );
-      }
+      this.bloomPass.enabled = false;
     }
   }
 

@@ -3,7 +3,48 @@ import { BookOpen, Compass, Crown, Loader2, Send, Sparkles, Users, X } from 'luc
 
 type Message = { role: 'user' | 'model'; text: string };
 
-const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+const TAP_IN_WORKER_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+
+function getTapInApiBases(): string[] {
+  if (typeof window === 'undefined') return [''];
+  const host = window.location.hostname || '';
+  if (host.endsWith('github.io')) return [TAP_IN_WORKER_API];
+  return ['', TAP_IN_WORKER_API];
+}
+
+async function fetchTapInStream(payload: object): Promise<Response | null> {
+  for (const base of getTapInApiBases()) {
+    try {
+      const res = await fetch(`${base}/api/converse/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok && res.body) return res;
+    } catch {
+      // Fall through to next configured backend
+    }
+  }
+  return null;
+}
+
+async function fetchTapInFallback(payload: object): Promise<Response> {
+  let lastErr: unknown = new Error('Tap In could not reach a live backend.');
+  for (const base of getTapInApiBases()) {
+    try {
+      const res = await fetch(`${base}/api/converse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) return res;
+      lastErr = new Error(`Backend responded with ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
 
 const QUICK_PROMPTS = [
   'Take me aboard a pirate ship and introduce me to its captain.',
@@ -44,29 +85,22 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
     setError('');
     setLoading(true);
     try {
-      const response = await fetch(`${TAP_IN_API}/api/converse/stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Tap In',
-          role: 'Akashic Records guide and time-travelling encounter host',
-          realm: 'The Living Archive beyond all eras',
-          personaPrompt: `${TAP_IN_PERSONA}\n\nAGENCY MODE: ${takeTheLead ? 'TAKE THE LEAD is ON. You have permission to choose and pursue useful next steps, offer discoveries, and steer the expedition proactively.' : 'Player-led mode. Follow the player\'s lead, but remain curious and suggest useful next steps.'}\n\nPERSISTENT PLAYER MEMORY (carry this forward naturally): ${memories.join(' | ') || 'No saved memories yet.'}`,
-          message: question,
-          history,
+      const streamPayload = {
+        name: 'Tap In',
+        role: 'Akashic Records guide and time-travelling encounter host',
+        realm: 'The Living Archive beyond all eras',
+        personaPrompt: `${TAP_IN_PERSONA}\n\nAGENCY MODE: ${takeTheLead ? 'TAKE THE LEAD is ON. You have permission to choose and pursue useful next steps, offer discoveries, and steer the expedition proactively.' : 'Player-led mode. Follow the player\'s lead, but remain curious and suggest useful next steps.'}\n\nPERSISTENT PLAYER MEMORY (carry this forward naturally): ${memories.join(' | ') || 'No saved memories yet.'}`,
+        message: question,
+        history,
+        context: { requestedEra: era, feature: 'Tap In', canon: 'Little Known Big Reality', agentMode: takeTheLead ? 'autonomous-expedition' : 'player-led' }
+      };
+      const response = await fetchTapInStream(streamPayload);
+      if (!response || !response.body) {
+        const fallback = await fetchTapInFallback({
+          name: 'Tap In', role: 'Akashic Records guide and time-travelling encounter host',
+          realm: 'The Living Archive beyond all eras', personaPrompt: `${TAP_IN_PERSONA}\n\nAGENCY MODE: ${takeTheLead ? 'TAKE THE LEAD is ON.' : 'Player-led mode.'}\n\nPERSISTENT PLAYER MEMORY: ${memories.join(' | ') || 'No saved memories yet.'}`,
+          message: question, history,
           context: { requestedEra: era, feature: 'Tap In', canon: 'Little Known Big Reality', agentMode: takeTheLead ? 'autonomous-expedition' : 'player-led' }
-        })
-      });
-      if (!response.ok || !response.body) {
-        const fallback = await fetch(`${TAP_IN_API}/api/converse`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: 'Tap In', role: 'Akashic Records guide and time-travelling encounter host',
-            realm: 'The Living Archive beyond all eras', personaPrompt: `${TAP_IN_PERSONA}\n\nAGENCY MODE: ${takeTheLead ? 'TAKE THE LEAD is ON.' : 'Player-led mode.'}\n\nPERSISTENT PLAYER MEMORY: ${memories.join(' | ') || 'No saved memories yet.'}`,
-            message: question, history,
-            context: { requestedEra: era, feature: 'Tap In', canon: 'Little Known Big Reality', agentMode: takeTheLead ? 'autonomous-expedition' : 'player-led' }
-          })
         });
         const data = await fallback.json();
         if (!fallback.ok) throw new Error(data.error || 'Tap In could not answer just now.');

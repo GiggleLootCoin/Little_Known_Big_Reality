@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   BookOpen,
   CheckCircle2,
   ChevronRight,
@@ -13,18 +14,21 @@ import {
   Gem,
   Globe,
   GraduationCap,
+  HelpCircle,
   Library,
   Loader2,
   Mic,
   MicOff,
   Radio,
   RotateCcw,
+  Save,
   Send,
   Sliders,
   Sparkles,
   Square,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -42,6 +46,16 @@ import {
   VoiceName,
 } from './game/data';
 import { EngineSnapshot, SanctuaryEngine } from './game/engine';
+import {
+  clearGameSave,
+  GameSaveData,
+  GameSettings,
+  GraphicsQuality,
+  loadGameSave,
+  loadSettings,
+  saveSettings,
+  writeGameSave,
+} from './game/saveSystem';
 import { CinematicLoader } from './components/CinematicLoader';
 import { WorldArchive } from './components/WorldArchive';
 import { TapIn } from './components/TapIn';
@@ -123,9 +137,13 @@ export default function App() {
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [mockupOpen, setMockupOpen] = useState(false);
   const [prologueOpen, setPrologueOpen] = useState(false);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
   const [finaleDismissed, setFinaleDismissed] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
-  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [savedGame, setSavedGame] = useState<GameSaveData | null>(() => loadGameSave());
+  const [touchSprint, setTouchSprint] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   // Voice synthesis controls
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -332,6 +350,12 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    const initialSettings = loadSettings();
+    engine.setGraphicsQuality(initialSettings.graphicsQuality);
+    engine.setControlSettings({
+      lookSensitivity: initialSettings.lookSensitivity,
+      invertY: initialSettings.invertY,
+    });
     return () => {
       stopSpeaking();
       engine.dispose();
@@ -339,12 +363,68 @@ export default function App() {
     };
   }, [stopSpeaking]);
 
+  // Persist settings and push live updates to the engine
+  const updateSettings = useCallback((patch: Partial<GameSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      if (patch.graphicsQuality) {
+        engineRef.current?.setGraphicsQuality(next.graphicsQuality);
+      }
+      if (patch.lookSensitivity !== undefined || patch.invertY !== undefined) {
+        engineRef.current?.setControlSettings({
+          lookSensitivity: next.lookSensitivity,
+          invertY: next.invertY,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const performSave = useCallback((manual = false) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const data = engine.getSaveSnapshot();
+    const ok = writeGameSave(data);
+    if (ok) {
+      setSavedGame(data);
+      if (manual) {
+        setSaveNotice('Progress saved locally');
+        window.setTimeout(() => setSaveNotice(null), 2400);
+      }
+    } else if (manual) {
+      setSaveNotice('Storage unavailable');
+      window.setTimeout(() => setSaveNotice(null), 2400);
+    }
+  }, []);
+
+  // Periodic local auto-save while exploring + save on pagehide/beforeunload
+  useEffect(() => {
+    if (snap.mode !== 'playing') return;
+    const interval = window.setInterval(() => performSave(false), 6000);
+    const onHide = () => performSave(false);
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('beforeunload', onHide);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('beforeunload', onHide);
+    };
+  }, [snap.mode, performSave]);
+
+  // Auto-save when changing realms
+  useEffect(() => {
+    if (snap.mode === 'playing') {
+      performSave(false);
+    }
+  }, [snap.realm, snap.mode, performSave]);
+
   // Keep engine pointer lock synced cleanly when React modal overlays open/close
   useEffect(() => {
     engineRef.current?.setUiOverlayOpen(
-      journalOpen || realmsOpen || timeModalOpen || audioMenuOpen || mockupOpen || prologueOpen
+      journalOpen || realmsOpen || timeModalOpen || audioMenuOpen || mockupOpen || prologueOpen || howToPlayOpen
     );
-  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen]);
+  }, [journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen, howToPlayOpen]);
 
   // Stop voice cleanly if muted, voice disabled, or dialogue closed
   useEffect(() => {
@@ -890,6 +970,7 @@ export default function App() {
         if (timeModalOpen) setTimeModalOpen(false);
         if (audioMenuOpen) setAudioMenuOpen(false);
         if (mockupOpen) setMockupOpen(false);
+        if (howToPlayOpen) setHowToPlayOpen(false);
         if (prologueOpen) {
           stopSpeaking();
           setPrologueOpen(false);
@@ -898,7 +979,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, prologueOpen, stopSpeaking]);
+  }, [snap.mode, journalOpen, realmsOpen, timeModalOpen, audioMenuOpen, mockupOpen, howToPlayOpen, prologueOpen, stopSpeaking]);
 
   // Virtual Joystick handlers (touch / mobile)
   const updateJoystick = (clientX: number, clientY: number) => {
@@ -959,7 +1040,8 @@ export default function App() {
       journalOpen ||
       realmsOpen ||
       timeModalOpen ||
-      mockupOpen
+      mockupOpen ||
+      howToPlayOpen
   );
 
   const dockSurface = isDark ? 'surface-dock-cyan' : 'surface-dock';
@@ -1084,7 +1166,7 @@ export default function App() {
             <img
               src={lkbrKeyartUrl}
               alt="Little Known Big Reality emblem"
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-[#f5d88b]/70 shadow-[0_14px_40px_rgba(0,0,0,0.72),0_0_24px_rgba(255,204,88,0.28)] mb-4"
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-contain bg-[#090c12]/80 p-1 border border-[#f5d88b]/70 shadow-[0_14px_40px_rgba(0,0,0,0.72),0_0_24px_rgba(255,204,88,0.28)] mb-4"
             />
             <div className="flex items-center gap-3 mb-3">
               <span className="w-8 h-px bg-[#e8cf9b]/70" aria-hidden="true" />
@@ -1109,24 +1191,74 @@ export default function App() {
             </p>
           </div>
 
-          <div className="relative z-10 flex flex-col items-center gap-5 mb-1 sm:mb-3 pointer-events-auto animate-gentle-in w-full max-w-2xl">
-            <button
-              type="button"
-              onClick={() => setHowToPlayOpen(true)}
-              className="rounded-md border border-white/30 bg-black/35 px-5 py-3 text-[10px] font-bold uppercase tracking-[0.2em] text-white/90 hover:bg-white/10"
-            >
-              How to Play · Controls · What You Can Discover
-            </button>
+          <div className="relative z-10 flex flex-col items-center gap-4 mb-1 sm:mb-3 pointer-events-auto animate-gentle-in w-full max-w-2xl">
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {savedGame ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.continueFromSave(savedGame)}
+                    className="px-10 py-3.5 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.22em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white cursor-pointer whitespace-nowrap"
+                  >
+                    Continue Adventure
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearGameSave();
+                      setSavedGame(null);
+                      engineRef.current?.startNewAdventure();
+                    }}
+                    className="px-7 py-3.5 rounded-md border border-white/25 bg-[#0a0e16]/75 text-[#f5efe4] font-body text-[12px] font-semibold tracking-[0.2em] uppercase shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+                  >
+                    New Adventure
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.startExperience()}
+                  className="px-14 py-4 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.26em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
+                >
+                  Start Exploring
+                </button>
+              )}
+            </div>
 
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startExperience()}
-              className="px-14 py-4 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.26em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
-            >
-              Enter Sanctuary
-            </button>
-
-            <div className="flex items-center gap-7 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#f5efe4] text-shadow-soft">
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#f5efe4] text-shadow-soft">
+              <button
+                type="button"
+                onClick={() => setHowToPlayOpen(true)}
+                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
+              >
+                How to Play
+              </button>
+              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                  else engineRef.current?.startExperience();
+                  setRealmsOpen(true);
+                }}
+                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
+              >
+                World Atlas
+              </button>
+              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (savedGame) engineRef.current?.continueFromSave(savedGame);
+                  else engineRef.current?.startExperience();
+                  setJournalTab('tap-in');
+                  setJournalOpen(true);
+                }}
+                className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
+              >
+                Tap In
+              </button>
+              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
               <button
                 type="button"
                 onClick={() => {
@@ -1140,15 +1272,15 @@ export default function App() {
                 }}
                 className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
               >
-                Prologue &amp; Wisdom
+                About the World
               </button>
-              <span aria-hidden="true" className="w-px h-3.5 bg-white/35" />
+              <span aria-hidden="true" className="w-px h-3 bg-white/35" />
               <button
                 type="button"
                 onClick={() => setMockupOpen(true)}
                 className="nav-link-editorial hover:text-[#f2dfb6] transition-colors cursor-pointer"
               >
-                Vision Concept
+                Key Artwork
               </button>
             </div>
 
@@ -1162,6 +1294,79 @@ export default function App() {
               <span>Generative Score</span>
               <span aria-hidden="true" className="opacity-45 hidden sm:inline">·</span>
               <span className="hidden sm:inline">Controller Ready</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HOW TO PLAY / ONBOARDING MODAL */}
+      {howToPlayOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080c]/84 p-4 sm:p-8"
+          onClick={() => setHowToPlayOpen(false)}
+        >
+          <div
+            className="surface-obsidian relative max-w-2xl w-full max-h-[82vh] overflow-y-auto rounded-xl p-6 sm:p-8 text-[#e9e3d7] animate-gentle-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 pb-4 mb-5 border-b border-white/10">
+              <div>
+                <div className="font-mono-tech text-[10px] tracking-[0.2em] uppercase text-[#e8cf9b]/85 mb-1">
+                  Explorer&apos;s Guide
+                </div>
+                <h2 className="font-display text-3xl font-medium text-[#faf6ee]">
+                  How to Play
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHowToPlayOpen(false)}
+                className="p-1.5 rounded-md text-white/65 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                aria-label="Close guide"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4 text-sm leading-relaxed">
+              <div className="rounded-lg border border-white/10 bg-white/4 p-4">
+                <div className="font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#e8cf9b] mb-2">
+                  Touch / Mobile
+                </div>
+                <ul className="space-y-1.5 text-white/85 text-xs">
+                  <li>Left/Right joystick (customizable) to walk.</li>
+                  <li>Drag anywhere on the screen to look around.</li>
+                  <li>Tap <strong>Sprint</strong> to run, <strong>Jump</strong> to leap, <strong>Pulse</strong> for aether wave.</li>
+                  <li>Tap any character, scroll, artifact, or instrument to interact.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/4 p-4">
+                <div className="font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#e8cf9b] mb-2">
+                  Keyboard &amp; Mouse
+                </div>
+                <ul className="space-y-1.5 text-white/85 text-xs">
+                  <li><strong>WASD / Arrows</strong> to move, <strong>Shift</strong> to sprint.</li>
+                  <li><strong>F</strong> to jump, <strong>Space</strong> to emit Aetheric Pulse.</li>
+                  <li><strong>E</strong> to interact, <strong>R</strong> Realms, <strong>J</strong> Journal, <strong>T</strong> Time Gate.</li>
+                  <li><strong>H</strong> toggles clean Zen view, <strong>M</strong> mutes audio.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/4 p-4">
+                <div className="font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#e8cf9b] mb-2">
+                  Realms &amp; Discovery
+                </div>
+                <p className="text-white/85 text-xs">
+                  Walk through the Veil Archway or open <strong>Realms</strong> to visit all 8 interconnected worlds: Surface Sanctuary, Hidden Dome, Beyond the Ice Wall, Atlantis, Tartaria, Lemuria, Shaolin Monastery, and Cradle of Antiquity.
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/4 p-4">
+                <div className="font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#e8cf9b] mb-2">
+                  Progress &amp; Settings
+                </div>
+                <p className="text-white/85 text-xs">
+                  Your discoveries, realm, tuned instruments, and position auto-save locally in your browser. Open the top-right <strong>Settings</strong> icon anytime to tune graphics quality, look sensitivity, Invert Y, joystick size, and audio.
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -1388,21 +1593,6 @@ export default function App() {
         </div>
       )}
 
-      {howToPlayOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/80 p-4">
-          <section className="surface-obsidian w-full max-w-xl rounded-2xl p-5 sm:p-7">
-            <div className="flex items-start justify-between gap-3"><div><p className="font-mono-tech text-[10px] uppercase tracking-[.25em] text-[#e8cf9b]">Explorer's field guide</p><h2 className="mt-2 font-display text-2xl text-white sm:text-3xl">How to play</h2></div><button onClick={() => setHowToPlayOpen(false)} className="rounded-lg p-2 hover:bg-white/10" aria-label="Close guide"><X className="h-5 w-5"/></button></div>
-            <p className="mt-3 text-sm leading-6 text-white/70">This is an open-world 3D exploration game. Wander through the realms, meet people from different eras, investigate landmarks, discover records and secrets, and use Tap In to ask questions or plan adventures.</p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><strong className="text-sm text-[#e8cf9b]">On Android / touch</strong><p className="mt-1 text-xs leading-5 text-white/70">Use the on-screen left joystick to walk. Drag the scene to look around. Tap nearby action prompts to talk, read, inspect or travel.</p></div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><strong className="text-sm text-[#e8cf9b]">Keyboard / controller</strong><p className="mt-1 text-xs leading-5 text-white/70">WASD move · Shift sprint · E interact · T time travel · R realms · J journal · H hide/show HUD · Space pulse. A connected gamepad is supported.</p></div>
-            </div>
-            <div className="mt-4 rounded-xl border border-[#e8cf9b]/20 bg-[#e8cf9b]/5 p-3"><strong className="text-sm text-[#e8cf9b]">Adventure menu</strong><p className="mt-1 text-xs leading-5 text-white/70">Open the Journal for records and archives, choose Tap In for the living AI guide, use Realms to travel, and approach characters or objects to reveal contextual actions.</p></div>
-            <button onClick={() => setHowToPlayOpen(false)} className="mt-5 w-full rounded-lg bg-[#e8cf9b] px-4 py-3 text-sm font-bold text-[#090c12]">Got it — explore</button>
-          </section>
-        </div>
-      )}
-
       {/* ACTIVE EXPLORATION HUD */}
       {snap.mode === 'playing' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
@@ -1425,7 +1615,6 @@ export default function App() {
               <div className="select-none text-shadow-cinema">
                 <div className="font-display text-xl sm:text-2xl font-semibold tracking-[0.06em] leading-none text-[#ffffff] flex items-center gap-2.5">
                   <span>{realmMeta.name}</span>
-                  <button type="button" onClick={() => setHowToPlayOpen(true)} className={`pointer-events-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[9px] font-mono-tech tracking-wider uppercase ${dockSurface}`} aria-label="Open game controls and guide"><BookOpen className="h-3 w-3"/> Guide & Controls</button>
                   {snap.gamepadConnected && (
                     <span
                       className={`inline-flex items-center gap-1 font-mono-tech text-[9px] tracking-[0.14em] uppercase ${accentText}`}
@@ -1613,30 +1802,120 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Audio Studio Tuner Popover */}
+                {/* Unified Settings, Graphics & Audio Studio Popover */}
                 {audioMenuOpen && (
                   <div
-                    className={`absolute right-0 top-12 w-80 rounded-xl p-5 animate-gentle-in z-40 ${cardSurface}`}
+                    className={`absolute right-0 top-12 w-80 max-h-[80vh] overflow-y-auto rounded-xl p-5 animate-gentle-in z-40 ${cardSurface}`}
                   >
                     <div className="flex items-start justify-between pb-3 mb-4 border-b border-white/10">
                       <div>
                         <div className={`font-mono-tech text-[10px] tracking-[0.18em] uppercase ${accentText}`}>
-                          Harmonic Soundscape
+                          Performance &amp; Controls
                         </div>
                         <div className="font-display text-xl font-medium text-[#faf6ee] leading-tight mt-0.5">
-                          Audio &amp; Frequency
+                          Settings &amp; Graphics
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => setAudioMenuOpen(false)}
                         className="p-1 rounded-md text-white/60 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                        aria-label="Close audio tuner"
+                        aria-label="Close settings"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
 
+                    {/* Graphics Quality Presets */}
+                    <div className="mb-4">
+                      <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-white/55 mb-2">
+                        Graphics Quality
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(['low', 'medium', 'high', 'cinematic'] as GraphicsQuality[]).map((q) => {
+                          const active = settings.graphicsQuality === q;
+                          return (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => updateSettings({ graphicsQuality: q })}
+                              className={`px-1.5 py-1.5 rounded-md border font-mono-tech text-[10px] capitalize transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#e8cf9b] bg-[#e8cf9b] text-[#0d1016] font-semibold'
+                                  : 'border-white/12 bg-white/4 text-white/80 hover:bg-white/10 hover:text-white'
+                              }`}
+                            >
+                              {q}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Controls */}
+                    <div className="space-y-3 mb-4 pb-4 border-b border-white/10">
+                      <label className="block">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-1.5">
+                          <span>Look Sensitivity</span>
+                          <span className={`font-mono-tech ${accentText}`}>{settings.lookSensitivity.toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={40}
+                          max={220}
+                          value={Math.round(settings.lookSensitivity * 100)}
+                          onChange={(e) => updateSettings({ lookSensitivity: Number(e.target.value) / 100 })}
+                          className="studio-range w-full cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-1.5">
+                          <span>Joystick Size</span>
+                          <span className={`font-mono-tech ${accentText}`}>{Math.round(settings.joystickSize * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={135}
+                          value={Math.round(settings.joystickSize * 100)}
+                          onChange={(e) => updateSettings({ joystickSize: Number(e.target.value) / 100 })}
+                          className="studio-range w-full cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] tracking-[0.04em] text-white/80">Invert Y Look</span>
+                        <button
+                          type="button"
+                          onClick={() => updateSettings({ invertY: !settings.invertY })}
+                          className={`px-3 py-1 rounded-md border font-mono-tech text-[10px] uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                            settings.invertY
+                              ? `${accentBorder} bg-white/8 ${accentText}`
+                              : 'border-white/14 bg-transparent text-white/55 hover:text-white/85'
+                          }`}
+                        >
+                          {settings.invertY ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] tracking-[0.04em] text-white/80">Left-Handed Controls</span>
+                        <button
+                          type="button"
+                          onClick={() => updateSettings({ leftHandedControls: !settings.leftHandedControls })}
+                          className={`px-3 py-1 rounded-md border font-mono-tech text-[10px] uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                            settings.leftHandedControls
+                              ? `${accentBorder} bg-white/8 ${accentText}`
+                              : 'border-white/14 bg-transparent text-white/55 hover:text-white/85'
+                          }`}
+                        >
+                          {settings.leftHandedControls ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Frequency & Audio */}
                     <div className="mb-4">
                       <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-white/55 mb-2">
                         Tuning Reference
@@ -1663,9 +1942,9 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="space-y-4 mb-4">
+                    <div className="space-y-3 mb-4">
                       <label className="block">
-                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-2">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-1.5">
                           <span>Ambient Music</span>
                           <span className={`font-mono-tech ${accentText}`}>{Math.round(snap.musicVolume * 100)}%</span>
                         </div>
@@ -1682,7 +1961,7 @@ export default function App() {
                       </label>
 
                       <label className="block">
-                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-2">
+                        <div className="flex justify-between text-[11px] tracking-[0.04em] text-white/80 mb-1.5">
                           <span>World &amp; Foley</span>
                           <span className={`font-mono-tech ${accentText}`}>{Math.round(snap.sfxVolume * 100)}%</span>
                         </div>
@@ -1699,7 +1978,7 @@ export default function App() {
                       </label>
                     </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                    <div className="flex items-center justify-between pt-3 mb-3 border-t border-white/10">
                       <span className="text-[11px] tracking-[0.04em] text-white/80">Auto-Speak Voices</span>
                       <button
                         type="button"
@@ -1713,6 +1992,34 @@ export default function App() {
                         {voiceEnabled ? 'On' : 'Off'}
                       </button>
                     </div>
+
+                    <div className="flex items-center gap-2 pt-3 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => performSave(true)}
+                        className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-[#e8cf9b]/45 bg-[#e8cf9b]/10 text-[#f3dfb6] font-mono-tech text-[10px] uppercase tracking-[0.14em] hover:bg-[#e8cf9b]/20 transition-colors cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Save Game</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAudioMenuOpen(false);
+                          setHowToPlayOpen(true);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-white/15 bg-white/5 text-white/80 font-mono-tech text-[10px] uppercase tracking-[0.12em] hover:bg-white/10 transition-colors cursor-pointer"
+                        title="How to Play"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" />
+                        <span>Help</span>
+                      </button>
+                    </div>
+                    {saveNotice && (
+                      <div className="mt-2 text-center font-mono-tech text-[10px] tracking-[0.1em] uppercase text-[#e8cf9b]">
+                        {saveNotice}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3016,6 +3323,9 @@ export default function App() {
                   <span className="keycap">Shift</span> Sprint
                 </span>
                 <span className="inline-flex items-center gap-1.5">
+                  <span className="keycap">F</span> Jump
+                </span>
+                <span className="inline-flex items-center gap-1.5">
                   <span className="keycap">E</span> Interact
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -3037,29 +3347,75 @@ export default function App() {
             )}
           </div>
 
-          {/* Aetheric Pulse Button */}
+          {/* Action Buttons Cluster (respects Left-Handed Controls layout) */}
           {hudVisible && (
-            <button
-              type="button"
-              onClick={() => engineRef.current?.emitAetherPulse()}
-              className={`pointer-events-auto fixed right-5 bottom-6 inline-flex items-center gap-2 px-4 py-2.5 rounded-md font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer ${dockSurface}`}
-              title="Emit Aetheric Pulse (Space)"
-              aria-label="Emit Aetheric Pulse"
+            <div
+              className={`pointer-events-auto fixed bottom-6 flex flex-col gap-2 ${
+                settings.leftHandedControls ? 'left-5 items-start' : 'right-5 items-end'
+              }`}
             >
-              <Radio className={`w-3.5 h-3.5 ${accentText}`} />
-              <span>Pulse</span>
-            </button>
+              {isTouchDevice && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTouchSprint((prev) => {
+                        const next = !prev;
+                        engineRef.current?.setTouchSprint(next);
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md font-mono-tech text-[10px] tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                      touchSprint
+                        ? 'border border-[#e8cf9b] bg-[#e8cf9b] text-[#090c12] font-semibold'
+                        : `${dockSurface} text-[#faf6ee] hover:bg-white/10`
+                    }`}
+                    aria-label={touchSprint ? 'Disable sprint' : 'Enable sprint'}
+                    title="Toggle Sprint"
+                  >
+                    <Wind className="w-3.5 h-3.5" />
+                    <span>{touchSprint ? 'Run' : 'Walk'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.jump()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md font-mono-tech text-[10px] tracking-[0.14em] uppercase text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer ${dockSurface}`}
+                    aria-label="Jump"
+                    title="Jump (F)"
+                  >
+                    <ArrowUp className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span>Jump</span>
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => engineRef.current?.emitAetherPulse()}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-md font-mono-tech text-[10px] tracking-[0.16em] uppercase text-[#faf6ee] hover:bg-white/10 transition-colors cursor-pointer ${dockSurface}`}
+                title="Emit Aetheric Pulse (Space)"
+                aria-label="Emit Aetheric Pulse"
+              >
+                <Radio className={`w-3.5 h-3.5 ${accentText}`} />
+                <span>Pulse</span>
+              </button>
+            </div>
           )}
 
-          {/* Mobile Touch Virtual Joystick */}
-          {isTouchDevice && (
+          {/* Mobile Touch Virtual Joystick (resizable + Left-Handed swap) */}
+          {hudVisible && isTouchDevice && (
             <div
               ref={joystickBaseRef}
               onPointerDown={handleJoyDown}
               onPointerMove={handleJoyMove}
               onPointerUp={handleJoyUp}
               onPointerCancel={handleJoyUp}
-              className={`pointer-events-auto fixed left-5 bottom-6 w-24 h-24 rounded-full border flex items-center justify-center touch-none ${
+              style={{
+                width: `${Math.round(96 * settings.joystickSize)}px`,
+                height: `${Math.round(96 * settings.joystickSize)}px`,
+              }}
+              className={`pointer-events-auto fixed bottom-6 rounded-full border flex items-center justify-center touch-none ${
+                settings.leftHandedControls ? 'right-5' : 'left-5'
+              } ${
                 isDark
                   ? 'bg-[#0a1320]/65 border-[#89e3ee]/32'
                   : 'bg-[#12100d]/62 border-[#e8cf9b]/32'
@@ -3068,7 +3424,11 @@ export default function App() {
             >
               <div
                 ref={joystickKnobRef}
-                className={`w-10 h-10 rounded-full border ${
+                style={{
+                  width: `${Math.round(40 * settings.joystickSize)}px`,
+                  height: `${Math.round(40 * settings.joystickSize)}px`,
+                }}
+                className={`rounded-full border ${
                   isDark
                     ? 'bg-[#89e3ee]/38 border-[#c6f3f8]/55'
                     : 'bg-[#e8cf9b]/40 border-[#f5e7c6]/60'
