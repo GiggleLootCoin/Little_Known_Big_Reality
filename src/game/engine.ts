@@ -541,7 +541,7 @@ export class SanctuaryEngine {
       this.renderer.debug.checkShaderErrors = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.02;
+      this.renderer.toneMappingExposure = 1.08;
       // Full crisp retina clarity up to DPR 2.0
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
       this.renderer.setSize(width, height);
@@ -564,7 +564,7 @@ export class SanctuaryEngine {
       this.callbacks.onLoadProgress?.(28, 'Baking studio environment lighting');
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.78;
+      this.scene.environmentIntensity = 0.94;
       pmrem.dispose();
 
       this.callbacks.onLoadProgress?.(46, 'Synthesizing high-resolution stone, flora & sky maps');
@@ -579,12 +579,12 @@ export class SanctuaryEngine {
       this.driftingClouds = cloudLayer.clouds;
       this.scene.add(this.cloudGroup);
 
-      this.hemiLight = new THREE.HemisphereLight(0xaad0f5, 0x68563f, 0.72);
+      this.hemiLight = new THREE.HemisphereLight(0xb8d5f5, 0x5d4935, 0.84);
       this.scene.add(this.hemiLight);
 
       // Expanded golden-hour shadow frustum covers courtyard + all 4 monumental gates cleanly
       const maxShadowSize = this.isSoftwareGl ? 1024 : Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
-      this.sunLight = new THREE.DirectionalLight(0xffe0ad, 3.15);
+      this.sunLight = new THREE.DirectionalLight(0xffe4bd, 3.35);
       this.sunLight.position.set(38, 28, -32);
       this.sunLight.castShadow = !this.isSoftwareGl;
       this.sunLight.shadow.mapSize.width = maxShadowSize;
@@ -595,12 +595,12 @@ export class SanctuaryEngine {
       this.sunLight.shadow.camera.right = 56;
       this.sunLight.shadow.camera.top = 56;
       this.sunLight.shadow.camera.bottom = -56;
-      this.sunLight.shadow.bias = -0.0002;
-      this.sunLight.shadow.normalBias = 0.022;
-      this.sunLight.shadow.radius = 2.4;
+      this.sunLight.shadow.bias = -0.00012;
+      this.sunLight.shadow.normalBias = 0.018;
+      this.sunLight.shadow.radius = 1.55;
       this.scene.add(this.sunLight);
 
-      this.rimLight = new THREE.DirectionalLight(0xbadbff, 0.86);
+      this.rimLight = new THREE.DirectionalLight(0xc6ddff, 1.02);
       this.rimLight.position.set(-24, 18, 28);
       this.scene.add(this.rimLight);
 
