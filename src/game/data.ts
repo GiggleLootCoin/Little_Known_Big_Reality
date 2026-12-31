@@ -325,7 +325,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
   beyondIce: {
     id: 'beyondIce',
     name: 'Beyond the Ice Ring',
-    subtitle: 'Emerald outer lands, Captain Cook’s ship & Admiral Byrd’s polar plane',
+    subtitle: 'Emerald outer lands, polar expedition harbor & human-only Area 15 research complex',
     libraryName: 'Vault of Uncharted Lands',
     floorY: 0,
     spawnPos: [0, 1.72, 16.2],
