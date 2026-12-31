@@ -43,6 +43,7 @@ import {
 } from './game/data';
 import { EngineSnapshot, SanctuaryEngine } from './game/engine';
 import { CinematicLoader } from './components/CinematicLoader';
+import { WorldArchive } from './components/WorldArchive';
 import lkbrKeyartUrl from './assets/images/lkbr_keyart.jpg';
 
 const FREQUENCY_PRESETS = [
@@ -68,7 +69,7 @@ const TOTAL_ARTIFACTS = ARTIFACTS.length;
 const TOTAL_VOICES = CHARACTERS.length;
 const TOTAL_TECH = TECH_STATIONS.length;
 
-type JournalTab = 'voices' | 'tech' | 'scrolls' | 'artifacts' | 'records';
+type JournalTab = 'voices' | 'tech' | 'scrolls' | 'artifacts' | 'records' | 'archives';
 
 export interface ChatCitation {
   url: string;
@@ -1884,6 +1885,7 @@ export default function App() {
                     { id: 'scrolls', label: 'Scrolls', count: `${savedScrolls.length}` },
                     { id: 'artifacts', label: 'Artifacts', count: `${artifactCount}/${TOTAL_ARTIFACTS}` },
                     { id: 'records', label: 'Records', count: `${recordCount}/${TOTAL_RECORDS}` },
+                    { id: 'archives', label: 'World Archive', count: 'NEW' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -2059,6 +2061,8 @@ export default function App() {
                     })}
                   </div>
                 )}
+
+                {journalTab === 'archives' && <WorldArchive />}
 
                 {journalTab === 'records' && (
                   <div className="divide-y divide-white/8">
