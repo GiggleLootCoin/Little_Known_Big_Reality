@@ -50,7 +50,8 @@ async function fallbackAnswer(body, env) {
     { role: "user", content: String(body.message).slice(0, 10000) }
   ];
   const result = await env.AI.run(FALLBACK_MODEL, { messages, max_tokens: 2400, temperature: 0.85, presence_penalty: 0.2 });
-  const content = result?.choices?.[0]?.message?.content;\n  return typeof result === "string" ? result : typeof content === "string" ? content : result?.response || result?.output_text || "The archive returned no readable response.";
+  const content = result?.choices?.[0]?.message?.content;
+  return typeof result === "string" ? result : typeof content === "string" ? content : result?.response || result?.output_text || "The archive returned no readable response.";
 }
 
 export default {
