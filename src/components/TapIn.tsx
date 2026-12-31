@@ -70,6 +70,8 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
         });
         const data = await fallback.json();
         if (!fallback.ok) throw new Error(data.error || 'Tap In could not answer just now.');
+        (data.actions || []).forEach((action: {type?: string; person?: string; era?: string}) => { if (action.type === 'summon_guest' && action.person && action.era) onSummonGuest(action.era, action.person); });
+        (data.memories || []).forEach((note: string) => setMemories(prev => [...prev, note].slice(-24)));
         const reply = data.reply || 'The archive returned an empty page. Try again.';
         setMessages(prev => [...prev, { role: 'model', text: reply }]);
         setMemories(prev => [...prev, `Player asked: ${question.slice(0, 180)} | Tap In discovered: ${reply.slice(0, 260)}`].slice(-24));
@@ -98,6 +100,10 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
                 copy[copy.length - 1] = { role: 'model', text: answer };
                 return copy;
               });
+            } else if (event.type === 'action' && event.action?.type === 'summon_guest' && event.action.person && event.action.era) {
+              onSummonGuest(event.action.era, event.action.person);
+            } else if (event.type === 'memory' && event.text) {
+              setMemories(prev => [...prev, String(event.text).slice(0, 360)].slice(-24));
             } else if (event.type === 'done' && event.reply) answer = event.reply;
             else if (event.type === 'error') streamError = event.error || 'The connection was interrupted.';
           } catch { /* Ignore incomplete stream events. */ }
