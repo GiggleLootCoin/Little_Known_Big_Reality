@@ -57,13 +57,13 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Mouseion and Library of Alexandria',
     era: 'Ptolemaic Egypt · from the 3rd century BCE',
     category: 'Library catalogue',
-    body: 'The Library of Alexandria is the great knowledge house of the ancient world: a vast scholarly quarter built around the Mouseion, the community of the Muses. In this world's canon, its scroll halls, lecture courts, translation chambers and hidden stacks preserve knowledge gathered across ages. The library is alive with scholars, navigators, inventors and keepers of the long memory.',
+    body: 'The Library of Alexandria is the great knowledge house of the ancient world: a vast scholarly quarter built around the Mouseion, the community of the Muses. In this world’s canon, its scroll halls, lecture courts, translation chambers and hidden stacks preserve knowledge gathered across ages. The library is alive with scholars, navigators, inventors and keepers of the long memory.',
     detail: [
       'Explore colonnaded courts, lecture rooms, copyists’ spaces, scroll storage and a harbour-facing scholarly quarter.',
       'Read surviving ancient works in modern translations and clearly labelled public-domain editions.',
-      'Compare ancient testimony with modern archaeological and historical interpretations.',
-      'Meet fictional librarians who explain what is known, what is inferred and what remains unknown.',
-      'The in-world archive may contain invented lost works, clearly labelled as original game fiction.'
+      'Compare scrolls, translations, maps and the teachings of scholars from different ages.',
+      'Meet travelling librarians who can open hidden stacks and guide you through forgotten works.',
+      'The deeper stacks contain lost works, original manuscripts and knowledge preserved beyond ordinary time.'
     ],
     source: 'https://www.britannica.com/topic/Library-of-Alexandria',
     sourceLabel: 'Encyclopaedia Britannica · Library of Alexandria'
@@ -104,7 +104,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Great Year and the Turning Sky',
     era: 'Astronomical learning archive',
     category: 'World clock',
-    body: 'The Great Year is the living 25,920-year turning cycle at the heart of Little Known Big Reality. Its twelve ages each span 2,160 years, and its rhythm shapes the world's calendars, monuments, gates, observatories, histories and the memories held in the Akashic Records.',
+    body: 'The Great Year is the living 25,920-year turning cycle at the heart of Little Known Big Reality. Its twelve ages each span 2,160 years, and its rhythm shapes the world’s calendars, monuments, gates, observatories, histories and the memories held in the Akashic Records.',
     detail: [
       'Game-world arithmetic: 25,920 years ÷ 12 ages = 2,160 years per age.',
       'The Great Year divides into twelve ages of 2,160 years each, creating a complete 25,920-year cycle.',
@@ -112,8 +112,6 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
       'Ancient observatories, monumental architecture and time gates are aligned to the turning of the Great Clock.',
       'Players can trace the cycle, unlock age-specific memories and discover how the turning ages connect distant worlds.'
     ],
-    source: 'https://science.nasa.gov/solar-system/skywatching/what-is-precession/',
-    sourceLabel: 'NASA · Precession'
   },
   {
     id: 'area15',
