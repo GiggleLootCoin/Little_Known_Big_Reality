@@ -1112,6 +1112,14 @@ export default function App() {
           <div className="relative z-10 flex flex-col items-center gap-5 mb-1 sm:mb-3 pointer-events-auto animate-gentle-in w-full max-w-2xl">
             <button
               type="button"
+              onClick={() => setHowToPlayOpen(true)}
+              className="rounded-md border border-white/30 bg-black/35 px-5 py-3 text-[10px] font-bold uppercase tracking-[0.2em] text-white/90 hover:bg-white/10"
+            >
+              How to Play · Controls · What You Can Discover
+            </button>
+
+            <button
+              type="button"
               onClick={() => engineRef.current?.startExperience()}
               className="px-14 py-4 rounded-md border border-[#f5dfa9] bg-[#e8cf9b] text-[#090c12] font-body text-[12px] font-bold tracking-[0.26em] uppercase shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-200 hover:bg-[#fff0c8] hover:border-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e8cf9b] cursor-pointer whitespace-nowrap"
             >
