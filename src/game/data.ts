@@ -328,7 +328,7 @@ export const REALM_META: Record<RealmLayer, RealmMeta> = {
     floorY: 0,
     spawnPos: [0, 1.72, 16.2],
     spawnYaw: 0,
-    maxRadius: 34,
+    maxRadius: 44,
     fogColor: 0x26548a,
     fogDensity: 0,
     bgColor: 0x26548a,
