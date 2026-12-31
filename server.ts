@@ -238,7 +238,7 @@ async function startServer() {
           config: {
             systemInstruction,
             temperature: 0.85,
-            ...(selectedModel === TAP_IN_MODEL ? { thinkingConfig: { thinkingLevel: 'HIGH' } } : {}),
+            ...(selectedModel === TAP_IN_MODEL ? { thinkingConfig: { thinkingLevel: 'HIGH' as any } } : {}),
             ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
           },
         });
