@@ -2477,7 +2477,7 @@ export function buildExtraRealms(textures: ProceduralTexturePack, _isSoftwareGl:
   // This is a fictional investigation site: hangars, test bays, records rooms and
   // radar equipment; no extraterrestrial props or non-human inhabitants.
   const area15 = new THREE.Group();
-  area15.position.set(25.5, 0.02, -23.5);
+  area15.position.set(22.0, 0.02, -16.0);
   area15.rotation.y = -0.18;
   const facilityConcrete = new THREE.MeshStandardMaterial({
     color: 0x858b89, map: textures.travertineMap, normalMap: textures.travertineNormal,
@@ -2515,7 +2515,7 @@ export function buildExtraRealms(textures: ProceduralTexturePack, _isSoftwareGl:
     shell.receiveShadow = true;
     hangar.add(shell);
     const roof = new THREE.Mesh(new THREE.CylinderGeometry(3.9, 3.9, 10.95, 24, 1, true, 0, Math.PI), facilityPaint);
-    roof.rotation.z = Math.PI / 2;
+    roof.rotation.x = Math.PI / 2;
     roof.position.y = 4.85;
     roof.scale.set(1, 1, 1);
     roof.castShadow = true;
@@ -2568,7 +2568,7 @@ export function buildExtraRealms(textures: ProceduralTexturePack, _isSoftwareGl:
   // Perimeter fence with concrete plinths, steel uprights, warning panels and gates.
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x667276, metalness: 0.78, roughness: 0.52 });
   const postGeo = new THREE.BoxGeometry(0.12, 2.25, 0.12);
-  const postCount = 48;
+  const postCount = 50;
   const fencePosts = new THREE.InstancedMesh(postGeo, fenceMat, postCount);
   const fenceDummy = new THREE.Object3D();
   let postIndex = 0;
