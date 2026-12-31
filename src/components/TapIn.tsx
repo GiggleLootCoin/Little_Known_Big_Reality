@@ -3,6 +3,8 @@ import { BookOpen, Compass, Crown, Loader2, Send, Sparkles, Users, X } from 'luc
 
 type Message = { role: 'user' | 'model'; text: string };
 
+const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
+
 const QUICK_PROMPTS = [
   'Take me aboard a pirate ship and introduce me to its captain.',
   'Let me meet a great explorer from any age.',
@@ -42,7 +44,7 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
     setError('');
     setLoading(true);
     try {
-      const response = await fetch('/api/converse/stream', {
+      const response = await fetch(`${TAP_IN_API}/api/converse/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -56,12 +58,12 @@ export function TapIn({ onSummonGuest }: { onSummonGuest: (year: string, person:
         })
       });
       if (!response.ok || !response.body) {
-        const fallback = await fetch('/api/converse', {
+        const fallback = await fetch(`${TAP_IN_API}/api/converse`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name: 'Tap In', role: 'Akashic Records guide and time-travelling encounter host',
-            realm: 'The Living Archive beyond all eras', personaPrompt: TAP_IN_PERSONA,
+            realm: 'The Living Archive beyond all eras', personaPrompt: `${TAP_IN_PERSONA}\n\nAGENCY MODE: ${takeTheLead ? 'TAKE THE LEAD is ON.' : 'Player-led mode.'}\n\nPERSISTENT PLAYER MEMORY: ${memories.join(' | ') || 'No saved memories yet.'}`,
             message: question, history,
             context: { requestedEra: era, feature: 'Tap In', canon: 'Little Known Big Reality', agentMode: takeTheLead ? 'autonomous-expedition' : 'player-led' }
           })
