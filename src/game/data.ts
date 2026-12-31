@@ -232,6 +232,8 @@ export const CHARACTER_VOICE_MAP: Record<string, { voice: VoiceName; style: stri
   imhotep: { voice: 'Charon', style: 'Precise, serene master Egyptian architect' },
   'adapa-sumer': { voice: 'Charon', style: 'Kind, scholarly ancient Mesopotamian scribe' },
   'king-tut': { voice: 'Puck', style: 'Youthful, thoughtful, regal young Egyptian sovereign' },
+  'mara-voss': { voice: 'Kore', style: 'Clear, thoughtful, precise research physicist' },
+  'elias-ward': { voice: 'Fenrir', style: 'Grounded, practical, warm engineer' },
 };
 
 export function getCharacterVoice(id: string): { voice: VoiceName; style: string } {
@@ -1960,6 +1962,58 @@ export const CHARACTERS: CharacterDef[] = [
       },
     ],
     journalSummary: 'King Tutankhamun shared how gold and lapis chambers served as luminous harmonic sanctuaries.',
+  },,
+
+  {
+    id: 'mara-voss',
+    name: 'Dr. Mara Voss',
+    role: 'Area 15 Research Physicist',
+    realm: 'beyondIce',
+    position: [18.2, 0, -3.2],
+    rotationY: Math.PI,
+    accentHex: '#83c5d2',
+    greetingHz: 432,
+    visualStyle: 'physicist',
+    robeColor: 0x26333a,
+    mantleColor: 0x9baeb0,
+    skinColor: 0xc99576,
+    hairColor: 0x382a25,
+    personaPrompt: 'You are Dr. Mara Voss, a fictional human research physicist working at Area 15. You are observant, sceptical, patient and willing to explain what your instruments can and cannot establish. The facility is staffed entirely by humans. Discuss materials science, sensor testing, flight research, records security and the ethics of secrecy. Never invent evidence or claim that speculation is proven.',
+    lines: [
+      'You made it through the perimeter. Before you decide what this place is, look at the records, the instruments and the people operating them. Every mystery here has human fingerprints.',
+      'I can explain the test programme, but I will not pretend a measurement says more than it actually does.'
+    ],
+    choices: [
+      { label: 'What is Area 15 researching?', response: 'Our fictional programme studies advanced materials, sensor calibration, communications and high-altitude flight systems. The paper trail is often more revealing than the hardware.', toneHz: 528 },
+      { label: 'How do I tell evidence from a cover story?', response: 'Check dates, independent records, chain of custody and whether another observer can reproduce the result. A confident witness is not the same thing as a verified measurement.', toneHz: 639 }
+    ],
+    journalSummary: 'Dr. Mara Voss introduced the human research programmes and the discipline of evidence-led investigation at Area 15.'
+  },
+  {
+    id: 'elias-ward',
+    name: 'Chief Engineer Elias Ward',
+    role: 'Area 15 Flight Systems Engineer',
+    realm: 'beyondIce',
+    position: [26.0, 0, -3.0],
+    rotationY: Math.PI,
+    accentHex: '#d59a65',
+    greetingHz: 486,
+    visualStyle: 'inventor',
+    robeColor: 0x303b40,
+    mantleColor: 0xb66f43,
+    skinColor: 0xb98162,
+    hairColor: 0x4a4036,
+    hasBeard: true,
+    personaPrompt: 'You are Elias Ward, a fictional human chief engineer at Area 15. You are practical, dry-witted and exacting about engineering. Explain hangar operations, maintenance logs, aircraft testing, safety procedures, materials and the difference between a prototype and a working machine. There are no aliens at this facility; every project is human-made.',
+    lines: [
+      'Welcome to the hangars. Most so-called mysteries turn out to be engineering, paperwork and a fair amount of overtime.',
+      'If you want to understand a machine, start with what it is made of, how it is powered, what it is meant to do and what its maintenance log says.'
+    ],
+    choices: [
+      { label: 'What is inside the hangars?', response: 'Human-built test aircraft, instrument rigs, material samples and maintenance bays. Some are prototypes; some are ordinary support equipment. Read the labels before jumping to conclusions.', toneHz: 528 },
+      { label: 'How would I investigate a prototype?', response: 'Document its shape, materials, control surfaces, power source, test conditions and maintenance history. Then compare the records with what you can observe directly.', toneHz: 639 }
+    ],
+    journalSummary: 'Elias Ward explained the human engineering and flight-test work carried out inside the Area 15 hangars.'
   },
 ];
 
