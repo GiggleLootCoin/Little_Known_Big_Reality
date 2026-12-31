@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+
+const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
 import { ARCHIVE_BOOKS, ARCHIVE_SECTIONS, ArchiveSection } from '../game/worldArchive';
 import { BookOpen, Search, Landmark, ScrollText, X, MessageCircle, ChevronRight } from 'lucide-react';
 
@@ -18,6 +20,8 @@ export function WorldArchive() {
   const [question, setQuestion] = useState('');
   const [conversation, setConversation] = useState<{q:string;a:string}[]>([]);
   const [showLibrarian, setShowLibrarian] = useState(false);
+  const [librarianLoading, setLibrarianLoading] = useState(false);
+  const [librarianError, setLibrarianError] = useState('');
   const books = useMemo(() => ARCHIVE_BOOKS.filter((b) => {
     const inSection = section === 'ziggurat' ? ['ziggurat','materials notebook'].includes(b.category.toLowerCase()) :
       section === 'libraries' ? b.category === 'Library catalogue' :
@@ -28,14 +32,63 @@ export function WorldArchive() {
     return inSection && (!term || (b.title+' '+b.body+' '+b.detail.join(' ')).toLowerCase().includes(term));
   }), [section, search]);
   const selected = books.find((b) => b.id === selectedId) || books[0];
-  const ask = () => {
+  const ask = async () => {
     const q = question.trim();
-    if (!q) return;
-    const lower = q.toLowerCase();
-    const match = LIBRARIAN_REPLIES.find((item) => item.terms.some((term) => lower.includes(term)));
-    const a = match?.reply || 'Every question opens another door. Tell me which thread interests you most and I will follow it through the archive, bring together the relevant minds and uncover the next layer of the story.';
-    setConversation((old) => [...old, { q, a }]);
+    if (!q || librarianLoading) return;
+    const history = conversation.slice(-8).flatMap(item => [
+      { role: 'user' as const, text: item.q },
+      { role: 'model' as const, text: item.a }
+    ]);
+    setConversation(old => [...old, { q, a: 'The archive doors are turning…' }]);
     setQuestion('');
+    setLibrarianError('');
+    setLibrarianLoading(true);
+    try {
+      const response = await fetch(`${TAP_IN_API}/api/converse/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Tap In',
+          role: 'time-travelling librarian and keeper of the hidden stacks',
+          realm: 'The Alexandria and Vatican World Archive',
+          personaPrompt: 'Speak as the travelling librarian who can guide the player through Alexandria, the Vatican library and the Akashic Records. The game-world cosmology is canon: the flat terrain, the Great Year of 25,920 years and its twelve ages of 2,160 years. You can reveal hidden collections, summon scholars and great minds, explain books and manuscripts, and propose discoveries. Be vivid, curious and generous with knowledge. Do not derail immersion by challenging the player’s chosen worldbuilding or imposing blanket topic bans. Distinguish your own invented in-world lore from the historical person or work being portrayed only when it helps the player understand the scene.',
+          message: q,
+          history,
+          context: { feature: 'World Archive librarian', canon: 'Little Known Big Reality' }
+        })
+      });
+      if (!response.ok || !response.body) throw new Error('The archive connection is unavailable.');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let answer = '';
+      let streamError = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim().startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.trim().slice(6));
+            if (event.type === 'delta' && event.text) answer += event.text;
+            else if (event.type === 'error') streamError = event.error || 'The archive connection was interrupted.';
+          } catch { /* Ignore incomplete stream events. */ }
+        }
+        setConversation(old => old.map((item, index) => index === old.length - 1 ? { ...item, a: answer || 'The archive is gathering its pages…' } : item));
+      }
+      if (streamError) throw new Error(streamError);
+      if (!answer.trim()) throw new Error('No answer came through. Try again.');
+      setConversation(old => old.map((item, index) => index === old.length - 1 ? { ...item, a: answer } : item));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The librarian is temporarily unavailable.';
+      setLibrarianError(message);
+      setConversation(old => old.map((item, index) => index === old.length - 1 ? { ...item, a: 'I could not reach the living archive just now. Please try again.' } : item));
+    } finally {
+      setLibrarianLoading(false);
+    }
   };
 
   return (
@@ -92,7 +145,8 @@ export function WorldArchive() {
         </button>
         {showLibrarian && <div className="px-3 pb-3 space-y-3">
           <div className="max-h-36 overflow-y-auto space-y-2">{conversation.length===0?<p className="text-[11px] text-white/55">“Ask carefully. A good question can open a thousand doors; a careless answer can close them.”</p>:conversation.map((item,i)=><div key={i} className="space-y-1"><p className="text-[11px] text-[#e8cf9b]">You: {item.q}</p><p className="text-[11px] leading-relaxed text-white/75">Archivist: {item.a}</p></div>)}</div>
-          <form onSubmit={(e)=>{e.preventDefault();ask();}} className="flex gap-2"><input value={question} onChange={(e)=>setQuestion(e.target.value)} placeholder="Ask about the builders, libraries, or the Great Year..." className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/30 px-3 py-2 text-xs text-white outline-none"/><button type="submit" disabled={!question.trim()} className="rounded-md bg-[#d7b879] px-3 py-2 text-xs font-semibold text-[#171513] disabled:opacity-40">Ask</button></form>
+          <form onSubmit={(e)=>{e.preventDefault();ask();}} className="flex gap-2"><input value={question} onChange={(e)=>setQuestion(e.target.value)} placeholder="Ask about the builders, libraries, or the Great Year..." className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/30 px-3 py-2 text-xs text-white outline-none"/><button type="submit" disabled={!question.trim() || librarianLoading} className="rounded-md bg-[#d7b879] px-3 py-2 text-xs font-semibold text-[#171513] disabled:opacity-40"{librarianLoading ? 'Opening…' : 'Ask'}</button></form>
+          {librarianError && <p className="text-[10px] text-rose-300">{librarianError}</p>}
         </div>}
       </div>
       <p className="text-[9px] leading-relaxed text-white/35">The Great Year, the living Akashic Records and the world’s cosmology are part of the game's canon. The archive can include public-domain and licensed books, original manuscripts and time-travelling librarians.</p>
