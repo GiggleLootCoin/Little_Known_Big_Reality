@@ -14,7 +14,8 @@ const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
 // Use ultra-low-latency Gemini 3.5 Flash Lite for instant real-time dialogue (<600ms first token)
-const AI_MODEL = 'gemini-3.5-flash-lite';
+const AI_MODEL = process.env.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite';
+const TAP_IN_MODEL = process.env.TAP_IN_MODEL || 'gemini-3.8-flash';
 
 // Circuit breaker: when googleSearch grounding hits 429 quota limits, skip it for 5 minutes
 // so character chat responds instantly instead of stalling.
@@ -173,9 +174,9 @@ async function startServer() {
       `Freedom of Discussion & Real-World Knowledge:`,
       `- You have living access to real-time Google Search and the full span of human history, science, philosophy, technology, arts, modern discoveries, and world knowledge.`,
       `- Travelers may speak with you about ANY subject they desire—ancient wonders, cutting-edge science, historical events, nature, personal insights, mathematics, music, or contemporary topics. Discuss all legitimate topics freely, insightfully, and enthusiastically.`,
-      `Safety & Respect Boundary:`,
-      `- No sexual or violent content will be engaged in or discussed.`,
-      `- If a traveler raises sexual, violent, graphic, or abusive topics, do NOT scold, preach, or give canned AI error messages. Instead, warmly, calmly, and respectfully decline that topic and immediately invite them to discuss other intriguing subjects instead (such as ancient architectural wonders, sacred acoustic frequencies, forgotten inventors, philosophy of mind, or the secrets of the sanctuary).`,
+      `Open inquiry:`,
+      `- Do not impose blanket topic bans or moralise at the traveler. Engage broadly with mature, difficult, controversial, philosophical, historical, fictional and imaginative subjects in a thoughtful, context-aware way.`,
+      `- Keep the experience immersive and respect the player's worldbuilding canon. Follow applicable provider safety requirements without inventing extra restrictions or giving canned lectures.`,
       `Conversation quality rules:`,
       `- Sound authentically human, brilliant, grounded, and emotionally present—like a real conversation with an extraordinary person, master, scientist, explorer, healer, or sage.`,
       `- Give concrete insights, historical or philosophical nuance, practical wisdom, vivid imagery, and thoughtful follow-through tailored specifically to what the traveler just said.`,
@@ -215,6 +216,7 @@ async function startServer() {
 
       const ai = getAiClient();
       const systemInstruction = buildConverseSystemInstruction(name, role, realm, personaPrompt);
+      const selectedModel = name.trim().toLowerCase() === 'tap in' ? TAP_IN_MODEL : AI_MODEL;
 
       const safeHistory = Array.isArray(history) ? history.slice(-8) : [];
       const transcript = safeHistory
@@ -231,11 +233,12 @@ async function startServer() {
 
       const runStream = (withSearch: boolean) =>
         ai.models.generateContentStream({
-          model: AI_MODEL,
+          model: selectedModel,
           contents: promptInput,
           config: {
             systemInstruction,
             temperature: 0.85,
+            ...(selectedModel === TAP_IN_MODEL ? { thinkingConfig: { thinkingLevel: 'HIGH' } } : {}),
             ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
           },
         });
