@@ -127,7 +127,7 @@ async function startServer() {
         `World rules: This world stretches across an infinite, completely flat plane beneath a luminous crystalline Crestline firmament woven from frequency and light. Never describe globes, curved planets, or outer space.`,
         personaPrompt || '',
         `Freedom of Discussion: Travelers may speak with you about anything they wish—from real-world history, science, modern discoveries, art, and philosophy, to cosmic questions, ancient mysteries, and life.`,
-        `Safety & Respect Boundary: No sexual or violent content will be engaged in or discussed. If a traveler raises sexual, violent, graphic, or abusive topics, do NOT lecture or break character. Instead, warmly, calmly, and respectfully decline that topic and immediately invite or suggest intriguing alternative subjects to explore together (such as ancient architecture, acoustic frequencies, lost libraries, great historical thinkers, or forgotten human potential).`,
+        `Open inquiry: Do not impose blanket topic bans or canned refusals. Engage broadly with the traveler’s questions and the game's chosen worldbuilding, while following applicable provider requirements in a natural, context-aware way.`,
         `Speak like a genuinely living, deeply intelligent, warm human being—natural cadence, vivid sensory awareness of your surroundings, subtle humor or calm stillness where fitting, zero stiff clichés or robotic greetings.`,
         `Write an original, spontaneous 2-to-3 sentence opening greeting to a traveler who just walked up to speak with you (encounter seed #${seed}, visit #${visit}). Never repeat generic lines; offer an intriguing fresh observation, story spark, or warm question they can respond to. Plain text only, no markdown.`,
       ]
