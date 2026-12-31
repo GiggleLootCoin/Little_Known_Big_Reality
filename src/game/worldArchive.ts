@@ -116,7 +116,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
   {
     id: 'area15',
     title: 'Area 15: The Human Question',
-    era: 'Modern era · fictional investigation zone',
+    era: 'Modern era · restricted research complex',
     category: 'Investigation file',
     body: 'Area 15 is a vast, secret human research complex beyond the ice boundary. Every person discovered here is human. Players investigate hangars, laboratories, records rooms, test ranges, prototypes and hidden projects. The mystery is what people are building, testing and keeping from the outside world.',
     detail: [
