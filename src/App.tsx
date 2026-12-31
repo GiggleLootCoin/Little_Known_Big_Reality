@@ -814,7 +814,7 @@ export default function App() {
   };
 
   // Time Machine jump handler
-  const handleTimeJump = async (e?: React.FormEvent, overrideYear?: string) => {
+  const handleTimeJump = async (e?: React.FormEvent, overrideYear?: string, overridePerson?: string) => {
     if (e) e.preventDefault();
     const yearValue = (overrideYear ?? timeYearInput).trim();
     if (!yearValue || timeLoading) return;
@@ -827,7 +827,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           year: yearValue,
-          person: timePersonInput.trim() || undefined,
+          person: (overridePerson ?? timePersonInput).trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -2066,7 +2066,7 @@ export default function App() {
 
                 {journalTab === 'archives' && <WorldArchive />}
 
-                {journalTab === 'tap-in' && <TapIn />}
+                {journalTab === 'tap-in' && <TapIn onSummonGuest={(year, person) => { void handleTimeJump(undefined, year, person); }} />}
 
                 {journalTab === 'records' && (
                   <div className="divide-y divide-white/8">
