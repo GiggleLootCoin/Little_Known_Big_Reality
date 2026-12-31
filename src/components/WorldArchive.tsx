@@ -4,7 +4,7 @@ import { BookOpen, Search, Landmark, X, MessageCircle, ChevronRight } from 'luci
 
 const TAP_IN_API = 'https://tap-in-ai.gigglelootcoin.workers.dev';
 
-export function WorldArchive() {
+export function WorldArchive({ onSummonGuest }: { onSummonGuest: (era: string, person: string) => void }) {
   const [section, setSection] = useState<ArchiveSection>('ziggurat');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('ur-nammu');
@@ -65,6 +65,7 @@ export function WorldArchive() {
           try {
             const event = JSON.parse(line.trim().slice(6));
             if (event.type === 'delta' && event.text) answer += event.text;
+            else if (event.type === 'action' && event.action?.type === 'summon_guest' && event.action.person && event.action.era) onSummonGuest(event.action.era, event.action.person);
             else if (event.type === 'error') streamError = event.error || 'The archive connection was interrupted.';
           } catch { /* Ignore incomplete stream events. */ }
         }
