@@ -981,15 +981,42 @@ export default function App() {
   };
 
   if (webglFailed) {
+    const gameUrl = 'https://gigglelootcoin.github.io/Little_Known_Big_Reality/';
+    const chromeIntent = 'intent://gigglelootcoin.github.io/Little_Known_Big_Reality/#Intent;scheme=https;package=com.android.chrome;end';
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[#18202c] text-[#f4ede1] p-8 text-center">
-        <div className="max-w-md space-y-4">
-          <h1 className="font-display text-4xl tracking-wide">Little Known Big Reality</h1>
-          <p className="text-sm text-[#c9c3b8] leading-relaxed">
-            This interactive 3D sanctuary requires WebGL graphics support. Please open it in a WebGL-enabled browser.
-          </p>
+      <main className="min-h-screen w-full overflow-y-auto bg-[#111923] text-[#f4ede1]">
+        <div className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-5 px-5 py-8 sm:px-8">
+          <div className="rounded-2xl border border-[#d7b879]/30 bg-gradient-to-br from-[#202a37] via-[#17212d] to-[#251e18] p-6 text-center shadow-2xl sm:p-10">
+            <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-[#d7b879]/50 bg-[#d7b879]/10">
+              <Globe className="h-7 w-7 text-[#d7b879]" />
+            </div>
+            <p className="mb-2 text-[10px] uppercase tracking-[.35em] text-[#d7b879]">Graphics recovery</p>
+            <h1 className="font-display text-3xl tracking-wide sm:text-5xl">Little Known Big Reality</h1>
+            <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-[#c9c3b8]">
+              The 3D engine could not start because this browser did not provide a usable WebGL graphics context. Your game and progress have not been deleted. Try reopening it in Chrome or another WebGL-capable browser.
+            </p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <button onClick={() => window.location.reload()} className="flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#d7b879] px-4 py-3 text-sm font-semibold text-[#171513]">
+                <RotateCcw className="h-4 w-4" /> Retry 3D engine
+              </button>
+              <a href={chromeIntent} className="flex min-h-12 items-center justify-center gap-2 rounded-lg border border-[#d7b879]/40 bg-white/5 px-4 py-3 text-sm font-semibold text-[#f4ede1]">
+                <ExternalLink className="h-4 w-4" /> Open directly in Chrome
+              </a>
+            </div>
+            <a href={gameUrl} className="mt-4 inline-block text-xs text-[#d7b879] underline underline-offset-4">Copy/open the game address in another browser</a>
+          </div>
+          <section className="rounded-xl border border-white/10 bg-black/20 p-5">
+            <h2 className="mb-3 text-sm font-semibold text-[#d7b879]">Quick Android fix</h2>
+            <ol className="space-y-2 text-xs leading-5 text-[#c9c3b8]">
+              <li>1. Open the game in Google Chrome instead of the in-app browser.</li>
+              <li>2. In Chrome, open Settings → Site settings → JavaScript and allow it.</li>
+              <li>3. Update Chrome from Google Play, close and reopen it, then reload the game.</li>
+              <li>4. If WebGL still fails, restart the phone and try again; some browser or graphics-driver states temporarily disable WebGL.</li>
+            </ol>
+          </section>
+          <p className="text-center text-[10px] text-white/40">This recovery screen appears only when the 3D renderer fails to initialise.</p>
         </div>
-      </div>
+      </main>
     );
   }
 
