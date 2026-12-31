@@ -57,7 +57,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Mouseion and Library of Alexandria',
     era: 'Ptolemaic Egypt · from the 3rd century BCE',
     category: 'Library catalogue',
-    body: 'The Library of Alexandria belonged to a wider royal scholarly institution associated with the Mouseion, or community of the Muses. Ancient accounts describe collecting texts, supporting scholars and organising learning. The collection’s size, catalogue and precise history remain debated; the familiar story of one single catastrophic fire destroying every scroll is an oversimplification. The game presents the library as a reconstructed, explorable scholarly quarter, while marking uncertain details as reconstructions.',
+    body: 'The Library of Alexandria is the great knowledge house of the ancient world: a vast scholarly quarter built around the Mouseion, the community of the Muses. In this world's canon, its scroll halls, lecture courts, translation chambers and hidden stacks preserve knowledge gathered across ages. The library is alive with scholars, navigators, inventors and keepers of the long memory.',
     detail: [
       'Explore colonnaded courts, lecture rooms, copyists’ spaces, scroll storage and a harbour-facing scholarly quarter.',
       'Read surviving ancient works in modern translations and clearly labelled public-domain editions.',
@@ -73,7 +73,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Vatican Apostolic Library',
     era: 'Vatican City · formal foundation in 1475',
     category: 'Library catalogue',
-    body: 'The Vatican Apostolic Library preserves manuscripts, printed books, coins and other historical collections. It is a real research institution with access rules, conservation requirements and catalogues; it is not an unrestricted public reading room for every item. The game recreates a fictionalised architectural reading complex and offers accessible texts that are public domain or licensed for use.',
+    body: 'The Vatican Apostolic Library is a monumental sanctuary of manuscripts, printed books, maps, art and centuries of accumulated knowledge. Within Little Known Big Reality, its grand reading halls connect to deeper archive chambers, time-travelling librarians and a living catalogue that opens pathways into every age.',
     detail: [
       'Explore manuscript rooms, cataloguing desks, conservation studios and reading halls.',
       'Learn how archivists describe provenance, date, language, material and condition.',
@@ -104,13 +104,13 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Great Year and the Turning Sky',
     era: 'Astronomical learning archive',
     category: 'World clock',
-    body: 'Within Little Known Big Reality, the world’s great clock is a 25,920-year cycle called the Great Year. Its 12 symbolic ages each span 2,160 years. This is the game’s canonical cosmology and the framework used by its mentors, maps and ancient observatories. The archive also explains the real-world astronomical concept of axial precession, so players can distinguish the game’s idealised clock from measured scientific models.',
+    body: 'The Great Year is the living 25,920-year turning cycle at the heart of Little Known Big Reality. Its twelve ages each span 2,160 years, and its rhythm shapes the world's calendars, monuments, gates, observatories, histories and the memories held in the Akashic Records.',
     detail: [
       'Game-world arithmetic: 25,920 years ÷ 12 ages = 2,160 years per age.',
-      'The familiar 25,920 figure is an idealised value often derived from 72 years per degree × 360 degrees; it is not a precise constant measured by modern astronomy.',
-      'Axial precession is the slow change in the direction of Earth’s rotational axis, which changes the position of the equinoxes against the background stars.',
-      'In the game, the Great Clock is represented through a level horizon, a turning celestial framework, seasonal markers and monumental observatories.',
-      'Players collect observations, compare calendars and question how ancient cultures encoded long cycles in architecture and story.'
+      'The Great Year divides into twelve ages of 2,160 years each, creating a complete 25,920-year cycle.',
+      'Every age carries its own symbols, teachings, histories, challenges and hidden records.',
+      'Ancient observatories, monumental architecture and time gates are aligned to the turning of the Great Clock.',
+      'Players can trace the cycle, unlock age-specific memories and discover how the turning ages connect distant worlds.'
     ],
     source: 'https://science.nasa.gov/solar-system/skywatching/what-is-precession/',
     sourceLabel: 'NASA · Precession'
@@ -120,7 +120,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'Area 15: The Human Question',
     era: 'Modern era · fictional investigation zone',
     category: 'Investigation file',
-    body: 'Area 15 is an original fictional location inspired by the secrecy and mythology surrounding restricted research facilities. Every person discovered here is human. Players investigate hangars, laboratories, records rooms, test ranges and security systems. The mystery is what people are building, testing and hiding—not the discovery of extraterrestrial beings.',
+    body: 'Area 15 is a vast, secret human research complex beyond the ice boundary. Every person discovered here is human. Players investigate hangars, laboratories, records rooms, test ranges, prototypes and hidden projects. The mystery is what people are building, testing and keeping from the outside world.',
     detail: [
       'Interview human engineers, pilots, administrators, guards and former contractors.',
       'Compare witness accounts with physical evidence and dated documents.',
@@ -134,7 +134,7 @@ export const ARCHIVE_BOOKS: ArchiveEntry[] = [
     title: 'The Master Builders’ Field Manual',
     era: 'An in-world reconstruction based on ancient craft',
     category: 'Construction manual',
-    body: 'The builder mentors are fictional time-travelling teachers whose lessons are grounded in documented ancient materials, tools and engineering constraints. They are not presented as recovered eyewitnesses. Their task is to teach players to reason like practical builders: measure, test, document, revise and respect the limits of evidence.',
+    body: 'The builder mentors are time-travelling master teachers who share the knowledge, techniques and craft traditions of their own ages. They guide players through surveying, materials, foundations, lifting, construction, repair and the deeper principles behind monumental building.',
     detail: [
       'Survey: establish a level datum, mark the footprint and check diagonals for squareness.',
       'Foundation: investigate soil bearing capacity, water table, drainage and settlement before raising heavy walls.',
