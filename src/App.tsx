@@ -2064,7 +2064,7 @@ export default function App() {
                   </div>
                 )}
 
-                {journalTab === 'archives' && <WorldArchive />}
+                {journalTab === 'archives' && <WorldArchive onSummonGuest={(year, person) => { void handleTimeJump(undefined, year, person); }} />}
 
                 {journalTab === 'tap-in' && <TapIn onSummonGuest={(year, person) => { void handleTimeJump(undefined, year, person); }} />}
 
