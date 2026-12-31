@@ -1962,8 +1962,7 @@ export const CHARACTERS: CharacterDef[] = [
       },
     ],
     journalSummary: 'King Tutankhamun shared how gold and lapis chambers served as luminous harmonic sanctuaries.',
-  },,
-
+  },
   {
     id: 'mara-voss',
     name: 'Dr. Mara Voss',
