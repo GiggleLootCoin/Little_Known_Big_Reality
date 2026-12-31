@@ -726,6 +726,150 @@ function buildMassiveLibraryPavilion(
   return g;
 }
 
+
+/** Alexandria: a Hellenistic Mouseion with a full peristyle, Ionic-inspired capitals,
+ * carved entablature, pediment, scroll cabinets and a scholarly court. */
+function buildAlexandriaMouseion(
+  stoneMat: THREE.Material,
+  brassMat: THREE.Material,
+  textures: ProceduralTexturePack,
+  propUniforms: AnimatedPropUniforms[]
+): THREE.Group {
+  const g = buildMassiveLibraryPavilion(stoneMat, brassMat, 0xd9b879, 8.25, 7.0, textures, propUniforms, true);
+  const marble = new THREE.MeshPhysicalMaterial({ color: 0xe5d3ae, map: textures.travertineMap, normalMap: textures.travertineNormal, roughness: 0.78, metalness: 0.02 });
+  const shadowStone = new THREE.MeshStandardMaterial({ color: 0x9d7950, roughness: 0.9 });
+  const columnGeo = createSmoothColumnGeo(5.35, 0.29);
+  const frontColumns = 7;
+  for (let i = 0; i < frontColumns; i++) {
+    const x = -6.3 + i * 2.1;
+    const z = -7.45;
+    const col = new THREE.Mesh(columnGeo, marble);
+    col.position.set(x, 0.43, z);
+    col.castShadow = true; col.receiveShadow = true; g.add(col);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.22, 24), shadowStone);
+    base.position.set(x, 0.52, z); g.add(base);
+    const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.31, 0.28, 24), marble);
+    capital.position.set(x, 5.9, z); g.add(capital);
+    const abacus = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.14, 0.72), marble);
+    abacus.position.set(x, 6.1, z); g.add(abacus);
+    const voluteL = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.045, 8, 18), brassMat);
+    voluteL.position.set(x - 0.22, 5.96, z - 0.22); g.add(voluteL);
+    const voluteR = voluteL.clone(); voluteR.position.x = x + 0.22; g.add(voluteR);
+  }
+  const sideGeo = createSmoothColumnGeo(5.35, 0.26);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const col = new THREE.Mesh(sideGeo, marble);
+      col.position.set(side * 7.35, 0.43, -5.2 + i * 3.45);
+      col.castShadow = true; col.receiveShadow = true; g.add(col);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.2, 20), shadowStone);
+      base.position.set(side * 7.35, 0.52, -5.2 + i * 3.45); g.add(base);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.28, 0.24, 20), marble);
+      cap.position.set(side * 7.35, 5.88, -5.2 + i * 3.45); g.add(cap);
+    }
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(15.7, 0.62, 0.92), marble);
+  beam.position.set(0, 6.35, -7.42); beam.castShadow = true; g.add(beam);
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(15.9, 0.16, 1.02), brassMat);
+  fascia.position.set(0, 6.05, -7.42); g.add(fascia);
+  const pedimentShape = new THREE.Shape();
+  pedimentShape.moveTo(-7.6, 0); pedimentShape.lineTo(7.6, 0); pedimentShape.lineTo(0, 2.65); pedimentShape.closePath();
+  const pediment = new THREE.Mesh(new THREE.ExtrudeGeometry(pedimentShape, { depth: 0.5, bevelEnabled: true, bevelSegments: 2, bevelSize: 0.08, bevelThickness: 0.08 }), marble);
+  pediment.position.set(0, 6.65, -7.95); pediment.castShadow = true; g.add(pediment);
+  const tympanum = new THREE.Mesh(new THREE.ShapeGeometry(pedimentShape), new THREE.MeshStandardMaterial({ color: 0x9d784c, roughness: 0.86, side: THREE.DoubleSide }));
+  tympanum.position.set(0, 6.72, -7.39); g.add(tympanum);
+  const crest = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 16), brassMat);
+  crest.position.set(0, 8.3, -7.35); crest.scale.set(1.35, 0.55, 0.35); g.add(crest);
+  // Scroll cabinets and individual rolled manuscripts make the scholarly function legible from the courtyard.
+  for (const side of [-1, 1]) {
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.55, 0.82), walnutLibraryMaterial(textures));
+    cabinet.position.set(side * 6.15, 1.18, -9.1); cabinet.castShadow = true; g.add(cabinet);
+    for (let n = 0; n < 5; n++) {
+      const scroll = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.62, 12), new THREE.MeshStandardMaterial({ color: [0xe8d5ad, 0xc7a36e, 0x8f5538, 0xd5c6a4, 0x6d7c70][n], roughness: 0.8 }));
+      scroll.rotation.z = Math.PI / 2; scroll.position.set(side * 6.15, 0.72 + n * 0.19, -9.1); g.add(scroll);
+    }
+  }
+  return g;
+}
+
+function walnutLibraryMaterial(textures: ProceduralTexturePack): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: 0xffffff, map: textures.walnutWoodMap, normalMap: textures.walnutWoodNormal, roughnessMap: textures.walnutWoodRoughness, roughness: 0.62 });
+}
+
+/** Vatican: a monumental Renaissance reading hall with a symmetrical facade,
+ * arched portal, marble pilasters, glazed windows, coffered dome and lantern. */
+function buildVaticanApostolicLibrary(
+  stoneMat: THREE.Material,
+  brassMat: THREE.Material,
+  textures: ProceduralTexturePack,
+  propUniforms: AnimatedPropUniforms[]
+): THREE.Group {
+  const g = buildMassiveLibraryPavilion(stoneMat, brassMat, 0xd5b36f, 8.25, 7.2, textures, propUniforms, false);
+  const marble = new THREE.MeshPhysicalMaterial({ color: 0xe8e2d4, map: textures.limestoneMap, normalMap: textures.limestoneNormal, roughnessMap: textures.limestoneRoughness, roughness: 0.42, metalness: 0.035 });
+  const warmStone = new THREE.MeshStandardMaterial({ color: 0xb8a58a, map: textures.travertineMap, normalMap: textures.travertineNormal, roughness: 0.82 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x7896a2, roughness: 0.12, metalness: 0.12, transmission: 0.22, transparent: true, opacity: 0.82 });
+  const facade = new THREE.Mesh(new THREE.BoxGeometry(15.6, 6.15, 0.72), warmStone);
+  facade.position.set(0, 3.45, -7.55); facade.castShadow = true; facade.receiveShadow = true; g.add(facade);
+  const baseCourse = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.42, 1.05), marble);
+  baseCourse.position.set(0, 0.65, -7.55); g.add(baseCourse);
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(16.1, 0.48, 1.02), marble);
+  cornice.position.set(0, 6.55, -7.55); cornice.castShadow = true; g.add(cornice);
+  const columnGeo = createSmoothColumnGeo(5.1, 0.3);
+  for (let i = 0; i < 7; i++) {
+    const x = -6.45 + i * 2.15;
+    const col = new THREE.Mesh(columnGeo, marble);
+    col.position.set(x, 0.85, -8.08); col.castShadow = true; col.receiveShadow = true; g.add(col);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.3, 24), marble);
+    base.position.set(x, 0.95, -8.08); g.add(base);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.31, 0.3, 24), marble);
+    cap.position.set(x, 6.0, -8.08); g.add(cap);
+    const abacus = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.13, 0.72), marble);
+    abacus.position.set(x, 6.2, -8.08); g.add(abacus);
+  }
+  // Central portal: deep walnut double doors, brass hardware and a carved semicircular archivolt.
+  const door = new THREE.Mesh(new THREE.BoxGeometry(2.35, 3.45, 0.18), walnutLibraryMaterial(textures));
+  door.position.set(0, 2.35, -8.02); door.castShadow = true; g.add(door);
+  const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(0.035, 3.25, 0.04), brassMat);
+  doorSeam.position.set(0, 2.35, -7.9); g.add(doorSeam);
+  for (const x of [-0.82, 0.82]) {
+    const handle = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 12), brassMat);
+    handle.position.set(x, 2.45, -7.82); g.add(handle);
+  }
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.2, 16, 48, Math.PI), marble);
+  arch.position.set(0, 4.08, -8.0); arch.castShadow = true; g.add(arch);
+  for (const x of [-4.6, -2.4, 2.4, 4.6]) {
+    const window = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.7, 0.12), glass);
+    window.position.set(x, 4.25, -7.99); g.add(window);
+    const surround = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.92, 0.16), brassMat);
+    surround.position.set(x, 4.25, -8.08); g.add(surround);
+    const inset = new THREE.Mesh(new THREE.BoxGeometry(0.78, 1.52, 0.06), glass);
+    inset.position.set(x, 4.25, -7.87); g.add(inset);
+  }
+  const domeMat = new THREE.MeshPhysicalMaterial({ color: 0xc9b58e, map: textures.travertineMap, normalMap: textures.travertineNormal, roughness: 0.36, metalness: 0.12 });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(3.35, 48, 28, 0, Math.PI * 2, 0, Math.PI / 2), domeMat);
+  dome.position.set(0, 7.25, 0); dome.castShadow = true; dome.receiveShadow = true; g.add(dome);
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(3.28, 3.45, 1.15, 48), marble);
+  drum.position.set(0, 6.95, 0); drum.castShadow = true; g.add(drum);
+  const domeRib = new THREE.MeshStandardMaterial({ color: 0x9a773f, metalness: 0.72, roughness: 0.28 });
+  for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2;
+    const pts: THREE.Vector3[] = [];
+    for (let j = 0; j <= 12; j++) {
+      const phi = j / 12 * Math.PI / 2;
+      const radius = 3.36 * Math.cos(phi);
+      pts.push(new THREE.Vector3(Math.cos(a) * radius, 7.25 + Math.sin(phi) * 3.36, Math.sin(a) * radius));
+    }
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.055, 8, false), domeRib));
+  }
+  const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.86, 0.48, 24), marble);
+  lanternBase.position.set(0, 10.62, 0); g.add(lanternBase);
+  const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.46, 0.9, 16), glass);
+  lantern.position.set(0, 11.28, 0); g.add(lantern);
+  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.72, 16), brassMat);
+  lanternCap.position.set(0, 12.08, 0); g.add(lanternCap);
+  return g;
+}
+
 // Ornate curved brass-trimmed Lectern (zero boxy slabs!)
 function createLibraryLectern(
   def: LibraryLecternDef,
@@ -2068,12 +2212,12 @@ export function buildExtraRealms(textures: ProceduralTexturePack, _isSoftwareGl:
     antiquityGroup.add(og);
   });
 
-  const antLibW = buildMassiveLibraryPavilion(sandstoneMat, brassMat, 0xf5c768, 7.8, 6.6, textures, propUniforms, true);
+  const antLibW = buildAlexandriaMouseion(sandstoneMat, brassMat, textures, propUniforms);
   antLibW.position.set(-19.2, 0, -10.8);
   antLibW.rotation.y = Math.PI * 0.28;
   antiquityGroup.add(antLibW);
 
-  const antLibE = buildMassiveLibraryPavilion(sandstoneMat, brassMat, 0x62d8e4, 7.8, 6.6, textures, propUniforms, false);
+  const antLibE = buildVaticanApostolicLibrary(sandstoneMat, brassMat, textures, propUniforms);
   antLibE.position.set(19.2, 0, -10.8);
   antLibE.rotation.y = -Math.PI * 0.28;
   antiquityGroup.add(antLibE);
