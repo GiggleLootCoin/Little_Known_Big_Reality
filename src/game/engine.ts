@@ -622,7 +622,11 @@ export class SanctuaryEngine {
       this.archwayPos = [0, -20.5];
     }
 
-    const chars = CHARACTERS.filter((c) => c.realm === realm);
+    const localChars = CHARACTERS.filter((c) => c.realm === realm);
+    const visitingChars = CHARACTERS.filter((c) => c.realm !== realm);
+    const selectedVisitors = visitingChars.filter((_, i) => (i + realm.length) % 3 === 0).slice(0, 8);
+    const allRealmChars = [...localChars, ...selectedVisitors];
+
     const lecterns = LIBRARY_LECTERNS.filter((l) => l.realm === realm);
     const artifacts = ARTIFACTS.filter((a) => a.realm === realm);
     const tech = TECH_STATIONS.filter((t) => t.realm === realm);
@@ -647,11 +651,17 @@ export class SanctuaryEngine {
     });
     this.scene.add(this.currentWorld.group);
 
-    // Build all UNIQUE non-repeating photorealistic 3D NPCs for this realm!
-    this.placedChars = chars.map((def, i) => {
+    // Build all UNIQUE non-repeating photorealistic 3D NPCs (locals + visiting ambassadors) for this realm!
+    this.placedChars = allRealmChars.map((def, i) => {
       const rig = buildPhotorealHuman3D(getNpcPhotorealSpec(def), anisotropy, def.id);
-      const x = def.position[0];
-      const z = def.position[2];
+      let x = def.position[0];
+      let z = def.position[2];
+      if (i >= localChars.length) {
+        const ang = (i / selectedVisitors.length) * Math.PI * 2;
+        const rad = 7.5 + (i % 3) * 2.2;
+        x = Math.cos(ang) * rad;
+        z = Math.sin(ang) * rad;
+      }
       const gy = getTerrainHeight(realm, x, z);
       rig.root.position.set(x, gy, z);
 
