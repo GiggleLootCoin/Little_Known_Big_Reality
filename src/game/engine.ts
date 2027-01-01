@@ -396,7 +396,7 @@ export class SanctuaryEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -418,25 +418,25 @@ export class SanctuaryEngine {
     this.scene.environment = this.defaultStudioEnv;
 
     // 3-Point Warm Sun + Cool Hemisphere Atmospheric Light Rig
-    this.hemiLight = new THREE.HemisphereLight(0x9ec4ea, 0x5e4c36, 0.65);
+    this.hemiLight = new THREE.HemisphereLight(0x9ec4ea, 0x5e4c36, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffebd0, 2.7);
+    this.sunLight = new THREE.DirectionalLight(0xffebd0, 3.2);
     this.sunLight.position.set(28, 42, -24);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(4096, 4096);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 140;
-    this.sunLight.shadow.camera.left = -36;
-    this.sunLight.shadow.camera.right = 36;
-    this.sunLight.shadow.camera.top = 36;
-    this.sunLight.shadow.camera.bottom = -36;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.camera.far = 160;
+    this.sunLight.shadow.camera.left = -42;
+    this.sunLight.shadow.camera.right = 42;
+    this.sunLight.shadow.camera.top = 42;
+    this.sunLight.shadow.camera.bottom = -42;
+    this.sunLight.shadow.bias = -0.0002;
+    this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0x8dbce8, 0.52);
+    this.fillLight = new THREE.DirectionalLight(0x8dbce8, 0.65);
     this.fillLight.position.set(-24, 18, 28);
     this.scene.add(this.fillLight);
 
