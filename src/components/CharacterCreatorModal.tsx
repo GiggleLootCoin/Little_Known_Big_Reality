@@ -38,7 +38,7 @@ import {
   WARDROBE_SWATCHES,
   CloakStyle,
 } from '../game/characterTypes';
-import { drawCharacter2D, drawWolfCompanion2D } from '../game/avatar2d';
+import { drawCharacter2D } from '../game/avatar2d';
 import { SURFACE_KEYART_PREVIEW } from '../game/realmArt';
 import { CharacterPortraitBadge } from './CharacterPortraitBadge';
 
@@ -215,19 +215,8 @@ export function CharacterCreatorModal({
             ? 'rgba(255, 255, 255, 0.45)'
             : 'rgba(255, 224, 154, 0.55)';
 
-      drawWolfCompanion2D(
-        ctx,
-        w * 0.5 - Math.min(92, w * 0.2),
-        feetY + 8,
-        baseScale * 0.72,
-        elapsed,
-        walkPhase,
-        speedRatio,
-        1
-      );
-
       drawCharacter2D(ctx, draftRef.current, {
-        x: w * 0.5 + Math.min(18, w * 0.04),
+        x: w * 0.5,
         y: feetY,
         scale: baseScale * 1.08,
         time: elapsed,
@@ -337,7 +326,7 @@ export function CharacterCreatorModal({
         <div className="absolute top-3 inset-x-4 z-10 flex items-center justify-between gap-2 pointer-events-none">
           <div className="pointer-events-auto">
             <div className="font-mono-tech text-[10px] tracking-[0.2em] uppercase text-[#e8cf9b]">
-              2D Character Studio
+              Explorer Character Studio
             </div>
             <div className="font-display text-xl sm:text-2xl text-white font-semibold leading-tight">
               {draftName || 'Custom Character'}

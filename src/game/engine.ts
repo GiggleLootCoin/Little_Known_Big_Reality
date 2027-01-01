@@ -1,12 +1,9 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HarmonicAudioEngine } from './audio';
-import { drawCharacter2D, drawWolfCompanion2D } from './avatar2d';
-import {
-  getCharacterSprite,
-  getNaturalCharacterFilter,
-  preloadCharacterSprites,
-  resolveGuestSpriteKey,
-  resolveNpcSpriteKey,
-} from './characterSprites';
+import { drawCharacter2D } from './avatar2d';
+import { onSpritesReady, preloadCharacterSprites } from './characterSprites';
+import { CharacterAppearance, PRESET_CHARACTER_PROFILES } from './characterTypes';
 import {
   ARCHWAY_Z,
   ARTIFACTS,
@@ -25,22 +22,30 @@ import {
   TIME_MACHINE_POS,
   TimeTravelGuestDef,
 } from './data';
-import { REALM_ART, RealmArtConfig } from './realmArt';
-import type { GameSaveData, GraphicsQuality } from './saveSystem';
-import { CharacterAppearance, PRESET_CHARACTER_PROFILES } from './characterTypes';
 import {
-  buildCamera3D,
-  buildRealmProps3D,
-  Camera3D,
-  CompassPin,
-  drawCompassHUD,
-  drawSkyPanorama360,
-  drawWorldProp3D,
-  projectPoint3D,
-  renderPerspectiveGround,
-  screenToWorldGround,
-  WorldProp3D,
-} from './world3d';
+  buildPhotorealHuman3D,
+  getGuestPhotorealSpec,
+  getNpcPhotorealSpec,
+  getPlayerPhotorealSpec,
+  PhotorealHumanRig,
+  syncPhotorealRigSprite,
+  updatePhotorealHumanAnimation,
+} from './photorealAvatar3d';
+import {
+  buildEquirectangularSkyTexture,
+  REALM_PBR_PALETTES,
+} from './pbrMaterials';
+import { REALM_ART } from './realmArt';
+import type { GameSaveData, GraphicsQuality } from './saveSystem';
+import { CompassPin, drawCompassHUD } from './world3d';
+import {
+  AnimatedWorldHandle,
+  buildRealmWorld3D,
+  getGroundSurfaceMaterial,
+  getTerrainHeight,
+  InteractiveUserData,
+  tagInteractiveObject,
+} from './worldBuilder3d';
 
 export interface EngineCallbacks {
   onStateChange: (snapshot: EngineSnapshot) => void;
@@ -89,24 +94,27 @@ export interface EngineSnapshot {
   cameraMode: 'first-person' | 'cinematic' | 'overview';
 }
 
-interface PlacedItem3D<T> {
-  def: T;
+interface PlacedNpc3D {
+  def: CharacterDef;
   x: number;
-  y: number;
   z: number;
+  homeX: number;
+  homeZ: number;
+  targetX: number;
+  targetZ: number;
+  yaw: number;
+  waitTimer: number;
+  walkPhase: number;
+  speedRatio: number;
   phase: number;
+  stationary: boolean;
+  rig: PhotorealHumanRig;
 }
 
-interface AmbientMote3D {
+interface PlacedWorldPos<T> {
+  def: T;
   x: number;
-  y: number;
   z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  r: number;
-  phase: number;
-  secondary: boolean;
 }
 
 interface BurstParticle {
@@ -120,35 +128,11 @@ interface BurstParticle {
   color: string;
 }
 
-interface SoaringBird {
-  u: number;
-  v: number;
-  speed: number;
-  wingPhase: number;
-  size: number;
-  dir: 1 | -1;
-}
-
-interface AirshipSprite {
-  u: number;
-  v: number;
-  speed: number;
-  scale: number;
-  bobPhase: number;
-}
-
 interface PulseWave3D {
-  x: number;
-  z: number;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   radius: number;
   maxRadius: number;
-  alpha: number;
-  color: string;
-}
-
-interface Renderable3D {
-  depth: number;
-  draw: () => void;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -162,6 +146,10 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+function distXZ(x1: number, z1: number, x2: number, z2: number): number {
+  return Math.hypot(x1 - x2, z1 - z2);
+}
+
 function hexToRgbStr(hex: string): string {
   const c = (hex || '#e8cf9b').replace('#', '');
   const full = c.length === 3 ? c.split('').map((x) => x + x).join('') : c.padEnd(6, '8');
@@ -171,35 +159,75 @@ function hexToRgbStr(hex: string): string {
 }
 
 function colorIntToHex(n: number): string {
-  return `#${n.toString(16).padStart(6, '0')}`;
+  return `#${(n >>> 0).toString(16).padStart(6, '0')}`;
 }
 
-function distXZ(x1: number, z1: number, x2: number, z2: number): number {
-  return Math.hypot(x1 - x2, z1 - z2);
+function disposeGroupResources(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) {
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        mat.dispose();
+      }
+    }
+  });
 }
+
+// Pre-allocated math helpers for zero GC inside render loop
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _ndcVec = new THREE.Vector2();
+const _projVec = new THREE.Vector3();
 
 /**
- * Full 360-Degree Software-3D Perspective World Engine on Canvas 2D.
- * Zero WebGL fragility — delivers genuine open-world omnidirectional movement,
- * 360-degree camera look, perspective textured stone plazas & reflecting water,
- * depth-sorted 3D monuments & foliage, and photorealistic explorer/NPC figures.
+ * Full WebGL Three.js Open-World Engine with God-of-War Third-Person Action Camera,
+ * Unrestricted Omnidirectional Movement, Unbounded Rolling Terrain, PBR Shaders,
+ * Soft Directional Shadows, 39 Unique Articulated Characters, and Full Title Showcase Preservation.
  */
 export class SanctuaryEngine {
   private mount: HTMLElement;
   private callbacks: EngineCallbacks;
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private hudCanvas: HTMLCanvasElement;
+  private hudCtx: CanvasRenderingContext2D;
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private pmremGenerator!: THREE.PMREMGenerator;
   private audio = new HarmonicAudioEngine();
 
-  private images: Partial<Record<string, HTMLImageElement>> = {};
+  private isSoftwareGl = false;
+  private webglReady = false;
   private rafId = 0;
+  private timeoutId = 0;
   private lastTime = 0;
   private elapsed = 0;
   private disposed = false;
 
   private viewW = 1280;
   private viewH = 720;
-  private dpr = 1;
+
+  private images: Partial<Record<string, HTMLImageElement>> = {};
+
+  // Lighting & Sky
+  private sunLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private skyTexCache = new Map<RealmLayer, { envTex: THREE.Texture; bgTex: THREE.Texture }>();
+  private defaultStudioEnv: THREE.Texture | null = null;
+
+  // World & Actors
+  private currentWorld: AnimatedWorldHandle | null = null;
+  private actorsGroup = new THREE.Group();
+  private playerRig: PhotorealHumanRig | null = null;
+  private guestRig: { rig: PhotorealHumanRig; guestId: string; group: THREE.Group } | null = null;
+  private unsubSprites: (() => void) | null = null;
+  private waypointMesh!: THREE.Mesh;
+
+  // Raycasting
+  private raycaster = new THREE.Raycaster();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   // Game state
   private mode: 'title' | 'playing' = 'title';
@@ -237,6 +265,7 @@ export class SanctuaryEngine {
 
   private sittingAtFire = false;
   private uiOverlayOpen = false;
+  private pointerLocked = false;
   private transitioning = false;
   private transitionTimer = 0;
   private pendingRealm: RealmLayer | null = null;
@@ -244,59 +273,54 @@ export class SanctuaryEngine {
   private finaleActive = false;
   private activeProfileId: string | undefined = undefined;
 
-  // True 3D World Player State (meters, Y = up relative to floorY)
+  // Player & Camera Physics (Unbounded 3D coordinates!)
   private playerX = 0;
   private playerZ = 11.4;
-  private playerYaw = 0; // 0 = North (-Z)
+  private playerVelX = 0;
+  private playerVelZ = 0;
+  private playerYaw = 0; // 0 faces North (-Z)
   private camYaw = 0;
-  private camPitch = 0.08;
+  private camPitch = 0.14;
   private camDistanceScale = 1.0;
-  private playerFacing: 1 | -1 = 1;
+  private camCurrentPos = new THREE.Vector3(0, 3.0, 15.0);
+  private camCurrentLook = new THREE.Vector3(0, 1.5, 11.4);
+  private camInitialized = false;
+
   private walkPhase = 0;
   private speedRatio = 0;
   private jumpHeight = 0;
   private jumpVel = 0;
-  private wolfX = -1.6;
-  private wolfZ = 12.2;
   private footstepAccum = 0;
 
-  // Walk-to-target in 3D ground coordinates + drag-look state
-  private targetXZ: { x: number; z: number; pulse: number } | null = null;
+  // Navigation & Look Input
+  private targetXZ: { x: number; z: number } | null = null;
   private pendingClickAction: (() => void) | null = null;
   private pointerDrag = { active: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 };
   private hoverLabel: { text: string; sub: string; x: number; y: number } | null = null;
   private mousePos = { x: -100, y: -100 };
+  private lastHoverCheck = 0;
 
-  // Current frame camera & landmarks
-  private currentCam: Camera3D;
   private campfirePos: [number, number] = [-13.6, 4.4];
   private timeMachinePos: [number, number] = [9.4, -5.6];
   private archwayPos: [number, number] = [0, ARCHWAY_Z];
 
-  // Input
   private keys = new Set<string>();
   private joyX = 0;
   private joyY = 0;
   private touchSprint = false;
   private gamepadConnected = false;
 
-  // Appearance
   private appearance: CharacterAppearance = PRESET_CHARACTER_PROFILES[0].appearance;
 
-  // Placed 3D world entities & architecture for current realm
-  private placedChars: PlacedItem3D<CharacterDef>[] = [];
-  private placedLecterns: PlacedItem3D<LibraryLecternDef>[] = [];
-  private placedArtifacts: PlacedItem3D<ArtifactDef>[] = [];
-  private placedTech: PlacedItem3D<TechStationDef>[] = [];
-  private placedNodes: PlacedItem3D<DiscoveryNodeDef>[] = [];
-  private worldProps: WorldProp3D[] = [];
+  private placedChars: PlacedNpc3D[] = [];
+  private placedLecterns: PlacedWorldPos<LibraryLecternDef>[] = [];
+  private placedArtifacts: PlacedWorldPos<ArtifactDef>[] = [];
+  private placedTech: PlacedWorldPos<TechStationDef>[] = [];
+  private placedNodes: PlacedWorldPos<DiscoveryNodeDef>[] = [];
 
-  // Living world VFX
-  private motes: AmbientMote3D[] = [];
   private bursts: BurstParticle[] = [];
-  private birds: SoaringBird[] = [];
-  private airships: AirshipSprite[] = [];
   private pulses: PulseWave3D[] = [];
+  private pulseGroup = new THREE.Group();
 
   private lastEmitTime = 0;
   private lastNearKey = '';
@@ -305,18 +329,19 @@ export class SanctuaryEngine {
     this.mount = mount;
     this.callbacks = callbacks;
 
-    this.canvas = document.createElement('canvas');
-    this.canvas.className = 'w-full h-full block cursor-pointer select-none';
-    this.canvas.style.touchAction = 'none';
-    const ctx = this.canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Could not initialize 2D canvas context');
-    }
-    this.ctx = ctx;
-    this.mount.innerHTML = '';
-    this.mount.appendChild(this.canvas);
+    this.detectSoftwareWebGL();
 
-    this.currentCam = buildCamera3D(0, 2.5, 16, 0, 0.08, 1280, 720, 64);
+    // Transparent 2D overlay canvas for Title Screen Art & Lightweight 3D World HUD
+    this.hudCanvas = document.createElement('canvas');
+    this.hudCanvas.className = 'absolute inset-0 w-full h-full pointer-events-none select-none';
+    this.hudCanvas.style.zIndex = '2';
+    const ctx = this.hudCanvas.getContext('2d');
+    if (!ctx) throw new Error('Could not initialize 2D HUD canvas context');
+    this.hudCtx = ctx;
+
+    this.mount.innerHTML = '';
+    this.initWebGLRenderer();
+    this.mount.appendChild(this.hudCanvas);
 
     for (const s of TECH_STATIONS) {
       this.techFrequencies[s.id] = s.defaultHz;
@@ -324,13 +349,110 @@ export class SanctuaryEngine {
     }
 
     this.handleResize();
+    this.rebuildPlayerRig();
     this.rebuildRealmLayout(this.realm);
+    this.unsubSprites = onSpritesReady(() => {
+      if (this.disposed) return;
+      if (this.playerRig) syncPhotorealRigSprite(this.playerRig);
+      if (this.guestRig) syncPhotorealRigSprite(this.guestRig.rig);
+      for (const pc of this.placedChars) syncPhotorealRigSprite(pc.rig);
+    });
     this.bindEvents();
     this.emitState(true);
     this.preloadArtwork();
 
     this.lastTime = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+    this.scheduleNextTick();
+  }
+
+  private detectSoftwareWebGL(): void {
+    try {
+      const probe = document.createElement('canvas').getContext('webgl2');
+      if (!probe) {
+        this.isSoftwareGl = true;
+        return;
+      }
+      const ext = probe.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+      const gpu = String(probe.getParameter(param) || '');
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+      this.isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      this.isSoftwareGl = true;
+    }
+  }
+
+  private initWebGLRenderer(): void {
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      console.error('WebGL initialization failed:', err);
+      this.callbacks.onWebGLFallback?.();
+      throw err;
+    }
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const dom = this.renderer.domElement;
+    dom.className = 'w-full h-full block cursor-pointer select-none';
+    dom.style.position = 'absolute';
+    dom.style.inset = '0';
+    dom.style.zIndex = '1';
+    dom.style.touchAction = 'none';
+    this.mount.appendChild(dom);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.15, 950);
+    this.raycaster.layers.enable(1);
+    this.raycaster.layers.set(1);
+
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.defaultStudioEnv = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.defaultStudioEnv;
+
+    // 3-Point Warm Sun + Cool Hemisphere Atmospheric Light Rig
+    this.hemiLight = new THREE.HemisphereLight(0x9ec4ea, 0x5e4c36, 0.65);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffebd0, 2.7);
+    this.sunLight.position.set(28, 42, -24);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 140;
+    this.sunLight.shadow.camera.left = -36;
+    this.sunLight.shadow.camera.right = 36;
+    this.sunLight.shadow.camera.top = 36;
+    this.sunLight.shadow.camera.bottom = -36;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.fillLight = new THREE.DirectionalLight(0x8dbce8, 0.52);
+    this.fillLight.position.set(-24, 18, 28);
+    this.scene.add(this.fillLight);
+
+    // Subtle glowing gold click-to-walk destination ring
+    const wpGeo = new THREE.RingGeometry(0.42, 0.58, 32);
+    wpGeo.rotateX(-Math.PI / 2);
+    this.waypointMesh = new THREE.Mesh(
+      wpGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffd978', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    this.waypointMesh.visible = false;
+    this.scene.add(this.waypointMesh);
+
+    this.scene.add(this.actorsGroup);
+    this.scene.add(this.pulseGroup);
+    this.webglReady = true;
   }
 
   private preloadArtwork(): void {
@@ -338,7 +460,7 @@ export class SanctuaryEngine {
     const total = uniqueUrls.length + 6;
     let loaded = 0;
     let spritesDone = 0;
-    this.callbacks.onLoadProgress?.(10, 'Preparing open worlds & lifelike explorers…');
+    this.callbacks.onLoadProgress?.(10, 'Sculpting open 3D realms & atmospheric skyboxes…');
 
     const bumpProgress = (label: string) => {
       const done = loaded + spritesDone;
@@ -347,12 +469,12 @@ export class SanctuaryEngine {
     };
 
     const stageLabels = [
-      'Sculpting the Surface Sanctuary…',
-      'Illuminating the Subterranean Vault…',
+      'Illuminating the Surface Sanctuary…',
+      'Awakening the Subterranean Vault…',
       'Raising the Citadel of Atlantis…',
       'Charting Beyond the Ice Wall…',
-      'Awakening the Ancient Wonders…',
-      'Kindling the Sacred Mountain Peaks…',
+      'Restoring the Ancient Wonders…',
+      'Kindling the Sacred Peaks…',
     ];
 
     uniqueUrls.forEach((url, idx) => {
@@ -362,6 +484,11 @@ export class SanctuaryEngine {
         if (this.disposed) return;
         this.images[url] = img;
         loaded += 1;
+        // Refresh current realm skybox once its artwork loads
+        if (REALM_ART[this.realm].imageSrc === url) {
+          this.skyTexCache.delete(this.realm);
+          this.applyRealmEnvironment(this.realm);
+        }
         bumpProgress(stageLabels[idx % stageLabels.length]);
       };
       img.onerror = () => {
@@ -375,7 +502,7 @@ export class SanctuaryEngine {
     preloadCharacterSprites((done) => {
       if (this.disposed) return;
       spritesDone = done;
-      bumpProgress('Preparing lifelike explorers & companions…');
+      bumpProgress('Preparing explorer customization…');
     });
 
     window.setTimeout(() => {
@@ -385,48 +512,102 @@ export class SanctuaryEngine {
     }, 4500);
   }
 
-  private rebuildRealmLayout(realm: RealmLayer): void {
-    const art = REALM_ART[realm];
+  private applyRealmEnvironment(realm: RealmLayer): void {
+    if (!this.webglReady) return;
+    const pal = REALM_PBR_PALETTES[realm];
     const meta = REALM_META[realm];
-    const rMax = Math.max(8, meta.maxRadius - 2.2);
+    const art = REALM_ART[realm];
 
-    const clampWorldPos = (wx: number, wz: number): [number, number] => {
-      const len = Math.hypot(wx, wz);
-      if (len > rMax) {
-        const s = rMax / len;
-        return [wx * s, wz * s];
+    this.scene.fog = new THREE.FogExp2(pal.fogHex, pal.fogDensity);
+    this.renderer.toneMappingExposure = pal.isDark ? 1.18 : 1.06;
+
+    this.sunLight.color.set(pal.sunHex);
+    this.sunLight.intensity = pal.sunIntensity;
+    this.hemiLight.color.set(colorIntToHex(meta.hemiTop));
+    this.hemiLight.groundColor.set(colorIntToHex(meta.hemiBottom));
+    this.hemiLight.intensity = pal.isDark ? 0.85 : 0.72;
+
+    let cached = this.skyTexCache.get(realm);
+    if (!cached) {
+      const img = this.images[art.imageSrc];
+      const bgTex = buildEquirectangularSkyTexture(
+        img,
+        colorIntToHex(meta.skyTop),
+        colorIntToHex(meta.skyMid),
+        colorIntToHex(meta.skyHorizon),
+        pal.isDark
+      );
+      const envTex = this.pmremGenerator.fromEquirectangular(bgTex).texture;
+      cached = { bgTex, envTex };
+      this.skyTexCache.set(realm, cached);
+    }
+
+    this.scene.background = cached.bgTex;
+    this.scene.environment = cached.envTex;
+  }
+
+  private rebuildPlayerRig(): void {
+    if (this.playerRig) {
+      this.actorsGroup.remove(this.playerRig.root);
+      disposeGroupResources(this.playerRig.root);
+    }
+    const anisotropy = this.webglReady ? this.renderer.capabilities.getMaxAnisotropy() : 2;
+    this.playerRig = buildPhotorealHuman3D(
+      getPlayerPhotorealSpec(this.appearance, this.activeProfileId),
+      anisotropy,
+      this.activeProfileId
+    );
+    this.actorsGroup.add(this.playerRig.root);
+  }
+
+  private syncGuestRig(): void {
+    if (!this.summonedGuest) {
+      if (this.guestRig) {
+        this.actorsGroup.remove(this.guestRig.group);
+        disposeGroupResources(this.guestRig.group);
+        this.guestRig = null;
       }
-      return [wx, wz];
-    };
+      return;
+    }
 
-    const chars = CHARACTERS.filter((c) => c.realm === realm);
-    const lecterns = LIBRARY_LECTERNS.filter((l) => l.realm === realm);
-    const artifacts = ARTIFACTS.filter((a) => a.realm === realm);
-    const tech = TECH_STATIONS.filter((t) => t.realm === realm);
-    const nodes = DISCOVERY_NODES.filter((n) => n.realm === realm);
+    if (this.guestRig && this.guestRig.guestId === this.summonedGuest.id) return;
 
-    this.placedChars = chars.map((def, i) => {
-      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
-      return { def, x, y: 0, z, phase: i * 1.13 + 0.4 };
-    });
-    this.placedLecterns = lecterns.map((def, i) => {
-      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
-      return { def, x, y: 0, z, phase: i * 0.91 + 0.2 };
-    });
-    this.placedArtifacts = artifacts.map((def, i) => {
-      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
-      return { def, x, y: 0, z, phase: i * 1.27 + 0.5 };
-    });
-    this.placedTech = tech.map((def, i) => {
-      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
-      return { def, x, y: 0, z, phase: i * 0.83 + 0.3 };
-    });
-    this.placedNodes = nodes.map((def, i) => {
-      const [x, z] = clampWorldPos(def.position[0], def.position[2]);
-      return { def, x, y: 0, z, phase: i * 1.07 + 0.6 };
-    });
+    if (this.guestRig) {
+      this.actorsGroup.remove(this.guestRig.group);
+      disposeGroupResources(this.guestRig.group);
+    }
 
-    // Realm-authentic Campfire, Chronos Time Gate & Veil Archway landmarks
+    const anisotropy = this.webglReady ? this.renderer.capabilities.getMaxAnisotropy() : 2;
+    const rig = buildPhotorealHuman3D(getGuestPhotorealSpec(this.summonedGuest), anisotropy);
+    const gx = this.timeMachinePos[0] - 2.1;
+    const gz = this.timeMachinePos[1] + 1.1;
+    const gy = getTerrainHeight(this.realm, gx, gz);
+    rig.root.position.set(gx, gy, gz);
+    tagInteractiveObject(rig.root, {
+      interactKind: 'timeGuest',
+      interactId: this.summonedGuest.id,
+      label: this.summonedGuest.name,
+      sub: `${this.summonedGuest.yearLabel} · ${this.summonedGuest.role}`,
+      worldX: gx,
+      worldZ: gz,
+    });
+    this.actorsGroup.add(rig.root);
+    this.guestRig = { rig, guestId: this.summonedGuest.id, group: rig.root };
+  }
+
+  private rebuildRealmLayout(realm: RealmLayer): void {
+    // Dispose prior realm scenery & NPCs cleanly
+    if (this.currentWorld) {
+      this.scene.remove(this.currentWorld.group);
+      this.currentWorld.dispose();
+      this.currentWorld = null;
+    }
+    for (const pc of this.placedChars) {
+      this.actorsGroup.remove(pc.rig.root);
+      disposeGroupResources(pc.rig.root);
+    }
+    this.placedChars = [];
+
     if (realm === 'surface') {
       this.campfirePos = [CAMPFIRE_POS[0], CAMPFIRE_POS[2]];
       this.timeMachinePos = [TIME_MACHINE_POS[0], TIME_MACHINE_POS[2]];
@@ -441,102 +622,87 @@ export class SanctuaryEngine {
       this.archwayPos = [0, -20.5];
     }
 
-    this.worldProps = buildRealmProps3D(realm);
+    const chars = CHARACTERS.filter((c) => c.realm === realm);
+    const lecterns = LIBRARY_LECTERNS.filter((l) => l.realm === realm);
+    const artifacts = ARTIFACTS.filter((a) => a.realm === realm);
+    const tech = TECH_STATIONS.filter((t) => t.realm === realm);
+    const nodes = DISCOVERY_NODES.filter((n) => n.realm === realm);
 
-    // Living sky life (birds & airships pan along 360° skybox)
-    this.birds = art.showBirds
-      ? Array.from({ length: art.birdCount }, () => ({
-          u: Math.random(),
-          v: 0.08 + Math.random() * 0.25,
-          speed: 0.014 + Math.random() * 0.018,
-          wingPhase: Math.random() * Math.PI * 2,
-          size: 4.2 + Math.random() * 4.2,
-          dir: Math.random() > 0.25 ? 1 : -1,
-        }))
-      : [];
+    this.placedNodes = nodes.map((def) => ({ def, x: def.position[0], z: def.position[2] }));
+    this.placedLecterns = lecterns.map((def) => ({ def, x: def.position[0], z: def.position[2] }));
+    this.placedArtifacts = artifacts.map((def) => ({ def, x: def.position[0], z: def.position[2] }));
+    this.placedTech = tech.map((def) => ({ def, x: def.position[0], z: def.position[2] }));
 
-    this.airships = art.showAirship
-      ? Array.from({ length: art.airshipCount || 1 }, (_, i) => ({
-          u: i === 0 ? 0.14 : 0.66,
-          v: i === 0 ? 0.16 : 0.22,
-          speed: i === 0 ? 0.005 : -0.004,
-          scale: i === 0 ? 1.0 : 0.75,
-          bobPhase: i * 2.1,
-        }))
-      : [];
+    const anisotropy = this.webglReady ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+    this.currentWorld = buildRealmWorld3D(realm, {
+      anisotropy,
+      maxShadows: !this.isSoftwareGl && this.quality !== 'low',
+      campfirePos: this.campfirePos,
+      timeMachinePos: this.timeMachinePos,
+      archwayPos: this.archwayPos,
+      nodes: this.placedNodes,
+      lecterns: this.placedLecterns,
+      artifacts: this.placedArtifacts,
+      techStations: this.placedTech,
+    });
+    this.scene.add(this.currentWorld.group);
 
-    // True 3D ambient motes floating through the open plaza around the player
-    const spread = Math.min(34, rMax * 0.9);
-    this.motes = Array.from({ length: art.particleCount + 12 }, (_, i) => ({
-      x: (Math.random() - 0.5) * spread * 2,
-      y: 0.4 + Math.random() * 5.2,
-      z: (Math.random() - 0.5) * spread * 2,
-      vx: (Math.random() - 0.5) * 0.55 + (art.ambientTone === 'sakura' ? 0.45 : 0),
-      vy: art.ambientTone === 'sakura' ? -(0.35 + Math.random() * 0.35) : 0.22 + Math.random() * 0.45,
-      vz: (Math.random() - 0.5) * 0.55,
-      r: 1.5 + Math.random() * 2.6,
-      phase: Math.random() * Math.PI * 2,
-      secondary: i % 3 === 0,
-    }));
+    // Build all UNIQUE non-repeating photorealistic 3D NPCs for this realm!
+    this.placedChars = chars.map((def, i) => {
+      const rig = buildPhotorealHuman3D(getNpcPhotorealSpec(def), anisotropy, def.id);
+      const x = def.position[0];
+      const z = def.position[2];
+      const gy = getTerrainHeight(realm, x, z);
+      rig.root.position.set(x, gy, z);
 
-    this.bursts = [];
-    this.pulses = [];
+      tagInteractiveObject(rig.root, {
+        interactKind: 'character',
+        interactId: def.id,
+        label: def.name,
+        sub: def.role,
+        worldX: x,
+        worldZ: z,
+      });
+      this.actorsGroup.add(rig.root);
+
+      const stationary = def.id === 'chief-sitting-bear' || def.id === 'grandmother-water';
+      return {
+        def,
+        x,
+        z,
+        homeX: x,
+        homeZ: z,
+        targetX: x,
+        targetZ: z,
+        yaw: def.rotationY,
+        waitTimer: 1.4 + (i % 6) * 0.9,
+        walkPhase: (i * 0.8) % (Math.PI * 2),
+        speedRatio: 0,
+        phase: i * 1.13 + 0.4,
+        stationary,
+        rig,
+      };
+    });
+
+    this.applyRealmEnvironment(realm);
+    this.syncGuestRig();
   }
 
   private resetPlayerToSpawn(realm: RealmLayer): void {
     const meta = REALM_META[realm];
     this.playerX = meta.spawnPos[0];
     this.playerZ = meta.spawnPos[2];
-    this.playerYaw = meta.spawnYaw || 0;
-    this.camYaw = this.playerYaw;
-    this.camPitch = this.cameraMode === 'overview' ? 0.32 : this.cameraMode === 'cinematic' ? 0.11 : 0.02;
-    this.wolfX = this.playerX - 1.5;
-    this.wolfZ = this.playerZ + 0.9;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
+    this.playerYaw = meta.spawnYaw;
+    this.camYaw = meta.spawnYaw;
+    this.camPitch = this.cameraMode === 'overview' ? 0.34 : 0.14;
+    this.jumpHeight = 0;
+    this.jumpVel = 0;
     this.targetXZ = null;
-    this.pendingClickAction = null;
     this.sittingAtFire = false;
-  }
-
-  private computeActiveCamera(): Camera3D {
-    const eyeHeight = this.sittingAtFire ? 1.05 : 1.76;
-    const stepBob =
-      this.cameraMode === 'first-person' && this.speedRatio > 0.1 && this.jumpHeight === 0
-        ? Math.sin(this.walkPhase) * 0.045 * this.speedRatio
-        : 0;
-
-    if (this.cameraMode === 'first-person') {
-      return buildCamera3D(
-        this.playerX,
-        eyeHeight + this.jumpHeight + stepBob,
-        this.playerZ,
-        this.camYaw,
-        this.camPitch,
-        this.viewW,
-        this.viewH,
-        66
-      );
-    }
-
-    const baseDist = (this.cameraMode === 'overview' ? 11.2 : 5.4) * this.camDistanceScale;
-    const baseHeight = (this.cameraMode === 'overview' ? 5.8 : 2.35) * this.camDistanceScale;
-
-    // Position camera behind player opposite camYaw forward vector
-    const fx0 = Math.sin(this.camYaw);
-    const fz0 = -Math.cos(this.camYaw);
-    const camX = this.playerX - fx0 * baseDist;
-    const camZ = this.playerZ - fz0 * baseDist;
-    const camY = Math.max(0.85, baseHeight + this.jumpHeight * 0.45 - Math.sin(this.camPitch) * 0.8);
-
-    return buildCamera3D(
-      camX,
-      camY,
-      camZ,
-      this.camYaw,
-      clamp(this.camPitch, -0.35, 0.56),
-      this.viewW,
-      this.viewH,
-      62
-    );
+    this.camInitialized = false;
+    this.updateProximity();
   }
 
   private bindEvents(): void {
@@ -545,51 +711,47 @@ export class SanctuaryEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('gamepadconnected', this.handleGamepadConnect);
     window.addEventListener('gamepaddisconnected', this.handleGamepadDisconnect);
-
-    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
-    this.canvas.addEventListener('wheel', this.handleWheel, { passive: true });
+    dom.addEventListener('wheel', this.handleWheel, { passive: true });
+    dom.addEventListener('contextmenu', this.handleContextMenu);
   }
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private handlePointerLockChange = (): void => {
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (locked !== this.pointerLocked) {
+      this.pointerLocked = locked;
+      this.emitState(true);
+    }
+  };
 
   private handleResize = (): void => {
     const rect = this.mount.getBoundingClientRect();
-    this.viewW = Math.max(1, Math.round(rect.width || window.innerWidth));
-    this.viewH = Math.max(1, Math.round(rect.height || window.innerHeight));
-    const maxDpr = this.quality === 'low' ? 1 : this.quality === 'medium' ? 1.5 : 2;
-    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-    this.canvas.width = Math.max(1, Math.floor(this.viewW * this.dpr));
-    this.canvas.height = Math.max(1, Math.floor(this.viewH * this.dpr));
-    this.canvas.style.width = `${this.viewW}px`;
-    this.canvas.style.height = `${this.viewH}px`;
-    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-  };
+    const w = Math.max(320, Math.round(rect.width || window.innerWidth));
+    const h = Math.max(240, Math.round(rect.height || window.innerHeight));
+    this.viewW = w;
+    this.viewH = h;
 
-  private handleKeyDown = (e: KeyboardEvent): void => {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (this.uiOverlayOpen && e.code !== 'Escape') return;
+    const qualityCap = this.quality === 'low' ? 1 : this.quality === 'medium' ? 1.35 : 1.75;
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, qualityCap);
 
-    this.keys.add(e.code);
+    this.hudCanvas.width = Math.round(w * dpr);
+    this.hudCanvas.height = Math.round(h * dpr);
+    this.hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    if (this.mode === 'playing' && !this.hasActiveOverlay()) {
-      if (e.code === 'KeyF') {
-        e.preventDefault();
-        this.jump();
-      } else if (e.code === 'Space') {
-        e.preventDefault();
-        this.emitAetherPulse();
-      } else if (e.code === 'KeyE' || e.code === 'Enter') {
-        this.interactNearby();
-      }
+    if (this.webglReady) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
     }
-    if (e.code === 'Escape' && this.hasActiveOverlay()) {
-      this.closeOverlay();
-    }
-  };
-
-  private handleKeyUp = (e: KeyboardEvent): void => {
-    this.keys.delete(e.code);
   };
 
   private handleGamepadConnect = (): void => {
@@ -602,10 +764,55 @@ export class SanctuaryEngine {
     this.emitState(true);
   };
 
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+    this.keys.add(e.code);
+    if (this.mode !== 'playing') return;
+
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      if (!this.uiOverlayOpen && !this.hasActiveOverlay()) {
+        this.interactNearby();
+      }
+    } else if (e.code === 'Space') {
+      e.preventDefault();
+      if (!this.uiOverlayOpen && !this.hasActiveOverlay()) {
+        this.emitAetherPulse();
+      }
+    } else if (e.code === 'KeyF') {
+      e.preventDefault();
+      if (!this.uiOverlayOpen && !this.hasActiveOverlay()) {
+        this.jump();
+      }
+    } else if (e.code === 'KeyV') {
+      e.preventDefault();
+      if (!this.uiOverlayOpen && !this.hasActiveOverlay()) {
+        const order: Array<'cinematic' | 'first-person' | 'overview'> = ['cinematic', 'first-person', 'overview'];
+        const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
+        this.setCameraMode(next);
+      }
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
   private handlePointerDown = (e: PointerEvent): void => {
     if (this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
     this.audio.init();
     this.audio.resume();
+
+    if (this.pointerLocked) {
+      // In Pointer Lock free-look mode, left click interacts with center crosshair target or emits subtle click
+      if (e.button === 0) {
+        this.interactCenterCrosshair();
+      }
+      return;
+    }
+
     this.pointerDrag = {
       active: true,
       moved: false,
@@ -617,58 +824,81 @@ export class SanctuaryEngine {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    const rect = this.canvas.getBoundingClientRect();
+    if (this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
+
+    if (this.pointerLocked) {
+      const ySign = this.invertY ? -1 : 1;
+      this.camYaw = wrapAngle(this.camYaw + e.movementX * 0.0028 * this.lookSensitivity);
+      this.camPitch = clamp(this.camPitch + e.movementY * 0.0024 * this.lookSensitivity * ySign, -1.18, 1.25);
+      this.mousePos = { x: this.viewW * 0.5, y: this.viewH * 0.5 };
+      return;
+    }
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
     this.mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 
     if (!this.pointerDrag.active) return;
+
     const dx = e.clientX - this.pointerDrag.lastX;
     const dy = e.clientY - this.pointerDrag.lastY;
-    const totalMove = Math.hypot(e.clientX - this.pointerDrag.startX, e.clientY - this.pointerDrag.startY);
-
-    if (totalMove > 7) {
-      this.pointerDrag.moved = true;
-      const sens = (this.lookSensitivity || 1) * 0.0046;
-      // Seamless 360° horizontal orbit & vertical tilt
-      this.camYaw = wrapAngle(this.camYaw + dx * sens);
-      const ySign = this.invertY ? -1 : 1;
-      this.camPitch = clamp(this.camPitch + dy * sens * 0.72 * ySign, -0.34, 0.52);
-    }
-
     this.pointerDrag.lastX = e.clientX;
     this.pointerDrag.lastY = e.clientY;
+
+    if (Math.hypot(e.clientX - this.pointerDrag.startX, e.clientY - this.pointerDrag.startY) > 6) {
+      this.pointerDrag.moved = true;
+    }
+
+    if (this.pointerDrag.moved) {
+      const ySign = this.invertY ? -1 : 1;
+      this.camYaw = wrapAngle(this.camYaw + dx * 0.0046 * this.lookSensitivity);
+      this.camPitch = clamp(this.camPitch + dy * 0.0038 * this.lookSensitivity * ySign, -1.18, 1.25);
+    }
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (!this.pointerDrag.active) return;
-    const wasTap = !this.pointerDrag.moved;
+    const wasMoved = this.pointerDrag.moved;
     this.pointerDrag.active = false;
-    if (!wasTap || this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
+    if (wasMoved || this.mode !== 'playing' || this.uiOverlayOpen || this.hasActiveOverlay()) return;
 
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.renderer.domElement.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // 1. Check if player clicked on a 3D interactive figure/object/landmark
-    const hit = this.pickInteractiveAt(sx, sy);
-    if (hit) {
-      this.targetXZ = { x: hit.x, z: hit.z, pulse: 0 };
-      this.pendingClickAction = hit.action;
-      if (distXZ(this.playerX, this.playerZ, hit.x, hit.z) < 4.4) {
-        this.pendingClickAction = null;
-        this.targetXZ = null;
-        hit.action();
+    // 1. Raycast exact interactive 3D object first!
+    const picked = this.pickInteractiveAtNDC(
+      (sx / Math.max(1, this.viewW)) * 2 - 1,
+      -(sy / Math.max(1, this.viewH)) * 2 + 1
+    );
+    if (picked) {
+      const d = distXZ(this.playerX, this.playerZ, picked.worldX, picked.worldZ);
+      if (d <= 5.4) {
+        this.triggerInteractiveData(picked);
+      } else {
+        this.targetXZ = { x: picked.worldX, z: picked.worldZ };
+        this.pendingClickAction = () => this.triggerInteractiveData(picked);
+        if (this.sittingAtFire) this.standFromCampfire();
       }
       return;
     }
 
-    // 2. Cast exact 3D ground ray at cursor/tap and walk there across the 3D terrain!
-    const groundPt = screenToWorldGround(this.currentCam, sx, sy);
-    if (groundPt) {
-      const rMax = Math.max(8, REALM_META[this.realm].maxRadius - 2.0);
-      const dist = Math.hypot(groundPt.x, groundPt.z);
-      const gx = dist > rMax ? (groundPt.x / dist) * rMax : groundPt.x;
-      const gz = dist > rMax ? (groundPt.z / dist) * rMax : groundPt.z;
-      this.targetXZ = { x: gx, z: gz, pulse: 1.0 };
+    // 2. If empty world/sky/ground clicked with mouse on desktop, offer Pointer Lock free-look OR ground click walk
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      // Shift/Right/Center or double feel vs smooth click-to-look: engage Pointer Lock on canvas click so God-of-War mouse steering feels instant!
+      try {
+        this.renderer.domElement.requestPointerLock?.();
+      } catch {
+        // Fallback smoothly to ground click-to-walk below
+      }
+      return;
+    }
+
+    // Touch tap-to-walk anywhere in unlimited 3D terrain!
+    _ndcVec.set((sx / Math.max(1, this.viewW)) * 2 - 1, -(sy / Math.max(1, this.viewH)) * 2 + 1);
+    this.raycaster.setFromCamera(_ndcVec, this.camera);
+    const hitPoint = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hitPoint)) {
+      this.targetXZ = { x: hitPoint.x, z: hitPoint.z };
       this.pendingClickAction = null;
       if (this.sittingAtFire) this.standFromCampfire();
     }
@@ -676,133 +906,109 @@ export class SanctuaryEngine {
 
   private handleWheel = (e: WheelEvent): void => {
     if (this.mode !== 'playing' || this.uiOverlayOpen) return;
-    this.camDistanceScale = clamp(this.camDistanceScale + e.deltaY * 0.0008, 0.72, 1.85);
+    this.camDistanceScale = clamp(this.camDistanceScale + e.deltaY * 0.001, 0.55, 2.8);
   };
 
-  private pickInteractiveAt(sx: number, sy: number): { x: number; z: number; action: () => void } | null {
-    const cam = this.currentCam;
+  private interactCenterCrosshair(): void {
+    const picked = this.pickInteractiveAtNDC(0, 0);
+    if (picked && distXZ(this.playerX, this.playerZ, picked.worldX, picked.worldZ) <= 9.5) {
+      this.triggerInteractiveData(picked);
+    } else {
+      this.interactNearby();
+    }
+  }
 
-    // Check closest matching item on screen (characters first)
-    for (const pc of this.placedChars) {
-      const pr = projectPoint3D(cam, pc.x, 0.9, pc.z);
-      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(30, pr.scale * 0.65)) {
-        return { x: pc.x, z: pc.z, action: () => this.activateCharacter(pc.def) };
+  private pickInteractiveAtNDC(ndcX: number, ndcY: number): InteractiveUserData | null {
+    _ndcVec.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(_ndcVec, this.camera);
+    const hits = this.raycaster.intersectObjects(this.scene.children, true);
+    for (const h of hits) {
+      if (h.distance > 65) continue;
+      let obj: THREE.Object3D | null = h.object;
+      while (obj) {
+        if (obj.userData?.interact) {
+          return obj.userData.interact as InteractiveUserData;
+        }
+        obj = obj.parent;
       }
     }
-
-    if (this.summonedGuest) {
-      const gx = this.timeMachinePos[0] - 2.0;
-      const gz = this.timeMachinePos[1] + 1.0;
-      const pr = projectPoint3D(cam, gx, 0.9, gz);
-      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(30, pr.scale * 0.65)) {
-        return {
-          x: gx,
-          z: gz,
-          action: () => {
-            this.activeTimeGuest = this.summonedGuest;
-            this.audio.playCharacterGreeting(528);
-            this.emitState(true);
-          },
-        };
-      }
-    }
-
-    for (const st of this.placedTech) {
-      const pr = projectPoint3D(cam, st.x, 1.2, st.z);
-      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(26, pr.scale * 0.75)) {
-        return {
-          x: st.x,
-          z: st.z,
-          action: () => {
-            this.discoveredTechIds.add(st.def.id);
-            this.activeTech = st.def;
-            this.audio.playTechActivate(this.techFrequencies[st.def.id] ?? st.def.defaultHz, 0.85);
-            this.emitState(true);
-          },
-        };
-      }
-    }
-
-    for (const l of this.placedLecterns) {
-      const pr = projectPoint3D(cam, l.x, 0.85, l.z);
-      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(24, pr.scale * 0.65)) {
-        return {
-          x: l.x,
-          z: l.z,
-          action: () => {
-            this.activeLectern = l.def;
-            this.audio.playBookOpen();
-            this.emitState(true);
-          },
-        };
-      }
-    }
-
-    for (const a of this.placedArtifacts) {
-      const pr = projectPoint3D(cam, a.x, 0.9, a.z);
-      if (pr && pr.cz < 48 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(24, pr.scale * 0.65)) {
-        return {
-          x: a.x,
-          z: a.z,
-          action: () => {
-            this.artifactIds.add(a.def.id);
-            this.activeArtifact = a.def;
-            this.audio.playDiscoveryChime(a.def.frequencyHz, [1, 1.25, 1.5]);
-            this.spawnBurst(pr.sx, pr.sy, a.def.accentHex, 24);
-            this.emitState(true);
-          },
-        };
-      }
-    }
-
-    for (const n of this.placedNodes) {
-      const pr = projectPoint3D(cam, n.x, 1.1, n.z);
-      if (pr && pr.cz < 64 && Math.hypot(sx - pr.sx, sy - pr.sy) < Math.max(26, pr.scale * 0.72)) {
-        return {
-          x: n.x,
-          z: n.z,
-          action: () => {
-            this.discoveredIds.add(n.def.id);
-            this.activeNode = n.def;
-            this.audio.playDiscoveryChime(n.def.frequencyHz, n.def.chordRatios);
-            this.spawnBurst(pr.sx, pr.sy, n.def.accentHex, 24);
-            this.checkFinale();
-            this.emitState(true);
-          },
-        };
-      }
-    }
-
-    const firePr = projectPoint3D(cam, this.campfirePos[0], 0.5, this.campfirePos[1]);
-    if (firePr && firePr.cz < 48 && Math.hypot(sx - firePr.sx, sy - firePr.sy) < Math.max(28, firePr.scale * 0.95)) {
-      return { x: this.campfirePos[0], z: this.campfirePos[1], action: () => this.sitAtCampfire() };
-    }
-
-    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 1.6, this.timeMachinePos[1]);
-    if (tmPr && tmPr.cz < 55 && Math.hypot(sx - tmPr.sx, sy - tmPr.sy) < Math.max(32, tmPr.scale * 1.15)) {
-      return {
-        x: this.timeMachinePos[0],
-        z: this.timeMachinePos[1],
-        action: () => {
-          this.audio.playTimeJump();
-          this.callbacks.onTimeMachineOpen?.();
-        },
-      };
-    }
-
-    const archPr = projectPoint3D(cam, this.archwayPos[0], 2.5, this.archwayPos[1]);
-    if (archPr && archPr.cz < 55 && Math.hypot(sx - archPr.sx, sy - archPr.sy) < Math.max(38, archPr.scale * 1.65)) {
-      return {
-        x: this.archwayPos[0],
-        z: this.archwayPos[1],
-        action: () => {
-          const nextRealm: RealmLayer = this.realm === 'surface' ? 'hidden' : 'surface';
-          this.travelToRealm(nextRealm);
-        },
-      };
-    }
-
     return null;
+  }
+
+  private triggerInteractiveData(data: InteractiveUserData): void {
+    // Release pointer lock gently so modal conversations can be clicked easily
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+
+    switch (data.interactKind) {
+      case 'character': {
+        const ch = CHARACTERS.find((c) => c.id === data.interactId);
+        if (ch) this.activateCharacter(ch);
+        break;
+      }
+      case 'timeGuest': {
+        if (this.summonedGuest) {
+          this.activeTimeGuest = this.summonedGuest;
+          this.audio.playCharacterGreeting(528);
+          this.emitState(true);
+        }
+        break;
+      }
+      case 'tech': {
+        const st = TECH_STATIONS.find((t) => t.id === data.interactId);
+        if (st) {
+          this.discoveredTechIds.add(st.id);
+          this.activeTech = st;
+          this.audio.playTechActivate(this.techFrequencies[st.id] ?? st.defaultHz, 0.85);
+          this.emitState(true);
+        }
+        break;
+      }
+      case 'lectern': {
+        const l = LIBRARY_LECTERNS.find((x) => x.id === data.interactId);
+        if (l) {
+          this.activeLectern = l;
+          this.audio.playBookOpen();
+          this.emitState(true);
+        }
+        break;
+      }
+      case 'artifact': {
+        const a = ARTIFACTS.find((x) => x.id === data.interactId);
+        if (a) {
+          this.artifactIds.add(a.id);
+          this.activeArtifact = a;
+          this.audio.playDiscoveryChime(a.frequencyHz, [1, 1.25, 1.5]);
+          this.spawnWorldBurst(data.worldX, 1.4, data.worldZ, a.accentHex, 24);
+          this.emitState(true);
+        }
+        break;
+      }
+      case 'node': {
+        const n = DISCOVERY_NODES.find((x) => x.id === data.interactId);
+        if (n) {
+          this.discoveredIds.add(n.id);
+          this.activeNode = n;
+          this.audio.playDiscoveryChime(n.frequencyHz, n.chordRatios);
+          this.spawnWorldBurst(data.worldX, 1.5, data.worldZ, n.accentHex, 24);
+          this.checkFinale();
+          this.emitState(true);
+        }
+        break;
+      }
+      case 'campfire':
+        if (this.sittingAtFire) this.standFromCampfire();
+        else this.sitAtCampfire();
+        break;
+      case 'timeMachine':
+        this.audio.playTimeJump();
+        this.callbacks.onTimeMachineOpen?.();
+        break;
+      case 'archway':
+        this.travelToRealm(this.realm === 'surface' ? 'hidden' : 'surface');
+        break;
+    }
   }
 
   private hasActiveOverlay(): boolean {
@@ -817,13 +1023,15 @@ export class SanctuaryEngine {
   }
 
   private activateCharacter(charDef: CharacterDef): void {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
     this.metIds.add(charDef.id);
     this.activeCharacter = charDef;
     this.audio.playCharacterGreeting(charDef.greetingHz);
     const placed = this.placedChars.find((c) => c.def.id === charDef.id);
     if (placed) {
-      const pr = projectPoint3D(this.currentCam, placed.x, 1.3, placed.z);
-      if (pr) this.spawnBurst(pr.sx, pr.sy, charDef.accentHex, 20);
+      this.spawnWorldBurst(placed.x, 1.4, placed.z, charDef.accentHex, 20);
     }
     this.checkFinale();
     this.emitState(true);
@@ -836,6 +1044,15 @@ export class SanctuaryEngine {
         this.audio.playFinaleHarmony();
       }
     }
+  }
+
+  private spawnWorldBurst(wx: number, wy: number, wz: number, color: string, count: number): void {
+    if (!this.webglReady) return;
+    _projVec.set(wx, getTerrainHeight(this.realm, wx, wz) + wy, wz).project(this.camera);
+    if (_projVec.z > 1) return;
+    const sx = (_projVec.x * 0.5 + 0.5) * this.viewW;
+    const sy = (-_projVec.y * 0.5 + 0.5) * this.viewH;
+    this.spawnBurst(sx, sy, color, count);
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number): void {
@@ -893,7 +1110,7 @@ export class SanctuaryEngine {
       nearArchway: this.nearArchway,
       nearCampfire: this.nearCampfire,
       sittingAtFire: this.sittingAtFire,
-      pointerLocked: false,
+      pointerLocked: this.pointerLocked,
       gamepadConnected: this.gamepadConnected,
       veilFlash: this.veilFlash,
       finaleActive: this.finaleActive,
@@ -902,7 +1119,7 @@ export class SanctuaryEngine {
   }
 
   private updateProximity(): void {
-    const maxD = 4.2;
+    const maxD = 4.4;
 
     let bestChar: CharacterDef | null = null;
     let bestCharD = maxD;
@@ -959,12 +1176,12 @@ export class SanctuaryEngine {
     this.nearbyArtifact = bestArtifact;
     this.nearbyTech = bestTech;
     this.nearbyNode = bestNode;
-    this.nearCampfire = distXZ(this.playerX, this.playerZ, this.campfirePos[0], this.campfirePos[1]) < 4.4;
+    this.nearCampfire = distXZ(this.playerX, this.playerZ, this.campfirePos[0], this.campfirePos[1]) < 4.5;
     this.nearTimeMachine = distXZ(this.playerX, this.playerZ, this.timeMachinePos[0], this.timeMachinePos[1]) < 4.8;
     this.nearArchway = distXZ(this.playerX, this.playerZ, this.archwayPos[0], this.archwayPos[1]) < 5.0;
     this.nearTimeGuest = Boolean(
       this.summonedGuest &&
-      distXZ(this.playerX, this.playerZ, this.timeMachinePos[0] - 2.0, this.timeMachinePos[1] + 1.0) < 4.4
+      distXZ(this.playerX, this.playerZ, this.timeMachinePos[0] - 2.1, this.timeMachinePos[1] + 1.1) < 4.4
     );
 
     const key = [
@@ -985,20 +1202,54 @@ export class SanctuaryEngine {
     }
   }
 
+  private scheduleNextTick(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl && this.mode === 'playing') {
+      this.afterDraw(() => {
+        this.rafId = requestAnimationFrame(this.loop);
+      });
+    } else {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    try {
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!sync) {
+        this.timeoutId = window.setTimeout(cb, 65);
+        return;
+      }
+      gl.flush();
+      const poll = () => {
+        if (this.disposed) return;
+        const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          this.timeoutId = window.setTimeout(poll, 5);
+        } else {
+          gl.deleteSync(sync);
+          this.timeoutId = window.setTimeout(cb, 55);
+        }
+      };
+      this.timeoutId = window.setTimeout(poll, 5);
+    } catch {
+      this.timeoutId = window.setTimeout(cb, 65);
+    }
+  }
+
   private loop = (now: number): void => {
     if (this.disposed) return;
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;
 
     this.update(dt);
     this.render();
-    this.rafId = requestAnimationFrame(this.loop);
+    this.scheduleNextTick();
   };
 
   private update(dt: number): void {
-    const meta = REALM_META[this.realm];
-
     if (this.transitioning) {
       this.transitionTimer += dt;
       if (this.transitionTimer < 0.36) {
@@ -1024,33 +1275,10 @@ export class SanctuaryEngine {
       this.veilFlash = Math.max(0, this.veilFlash - dt * 1.8);
     }
 
-    // Living sky objects
-    for (const b of this.birds) {
-      b.u += b.speed * b.dir * dt;
-      b.wingPhase += dt * (6.2 + b.speed * 110);
-      if (b.dir === 1 && b.u > 1.15) b.u = -0.15;
-      if (b.dir === -1 && b.u < -0.15) b.u = 1.15;
-    }
-    for (const s of this.airships) {
-      s.u += s.speed * dt;
-      if (s.speed > 0 && s.u > 1.18) s.u = -0.18;
-      if (s.speed < 0 && s.u < -0.18) s.u = 1.18;
-    }
+    // Animate current WebGL realm (water shader, spinning astrolabes, crackling campfire, birds, motes)
+    this.currentWorld?.update(this.elapsed, dt);
 
-    // 3D ambient motes drifting across the plaza
-    const spread = Math.min(34, meta.maxRadius * 0.9);
-    for (const m of this.motes) {
-      m.x += (m.vx + Math.sin(this.elapsed * 0.9 + m.phase) * 0.25) * dt;
-      m.y += m.vy * dt;
-      m.z += (m.vz + Math.cos(this.elapsed * 0.8 + m.phase) * 0.25) * dt;
-      if (m.y > 6.2) m.y = 0.25;
-      if (m.y < 0.2) m.y = 5.6;
-      if (m.x > spread) m.x = -spread;
-      if (m.x < -spread) m.x = spread;
-      if (m.z > spread) m.z = -spread;
-      if (m.z < -spread) m.z = spread;
-    }
-
+    // 2D burst particles on HUD
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const bp = this.bursts[i];
       bp.life += dt;
@@ -1060,25 +1288,32 @@ export class SanctuaryEngine {
       if (bp.life >= bp.maxLife) this.bursts.splice(i, 1);
     }
 
+    // Expanding 3D Aether Pulse Torus Rings
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const pw = this.pulses[i];
       pw.radius += dt * 16.5;
-      pw.alpha = Math.max(0, 1 - pw.radius / pw.maxRadius);
-      if (pw.radius >= pw.maxRadius) this.pulses.splice(i, 1);
+      const t = pw.radius / pw.maxRadius;
+      pw.mesh.scale.setScalar(pw.radius);
+      pw.mat.opacity = Math.max(0, (1 - t) * 0.9);
+      if (pw.radius >= pw.maxRadius) {
+        this.pulseGroup.remove(pw.mesh);
+        pw.mesh.geometry.dispose();
+        pw.mat.dispose();
+        this.pulses.splice(i, 1);
+      }
     }
 
-    // Omnidirectional 360-Degree 3D Movement
+    // UNRESTRICTED OMNIDIRECTIONAL OPEN-WORLD MOVEMENT & GOD OF WAR CONTROLS
     if (this.mode === 'playing' && !this.uiOverlayOpen && !this.hasActiveOverlay()) {
       let strafe = this.joyX;
-      let forward = -this.joyY; // joyY < 0 pushes forward on screen touch joystick
+      let forward = -this.joyY;
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
 
-      // Optional keyboard yaw turning with Q/Z or right stick on gamepad
-      if (this.keys.has('KeyQ')) this.camYaw = wrapAngle(this.camYaw - 1.9 * dt);
-      if (this.keys.has('KeyC')) this.camYaw = wrapAngle(this.camYaw + 1.9 * dt);
+      if (this.keys.has('KeyQ')) this.camYaw = wrapAngle(this.camYaw - 2.1 * dt);
+      if (this.keys.has('KeyC')) this.camYaw = wrapAngle(this.camYaw + 2.1 * dt);
 
       const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
       const pad = pads && pads[0];
@@ -1086,17 +1321,19 @@ export class SanctuaryEngine {
         if (Math.abs(pad.axes[0]) > 0.16) strafe += pad.axes[0];
         if (Math.abs(pad.axes[1]) > 0.16) forward -= pad.axes[1];
         if (Math.abs(pad.axes[2]) > 0.16) {
-          this.camYaw = wrapAngle(this.camYaw + pad.axes[2] * 2.4 * this.lookSensitivity * dt);
+          this.camYaw = wrapAngle(this.camYaw + pad.axes[2] * 2.5 * this.lookSensitivity * dt);
         }
         if (Math.abs(pad.axes[3]) > 0.16) {
           const ySign = this.invertY ? -1 : 1;
-          this.camPitch = clamp(this.camPitch + pad.axes[3] * 1.6 * ySign * dt, -0.34, 0.52);
+          this.camPitch = clamp(this.camPitch + pad.axes[3] * 1.8 * ySign * dt, -1.15, 1.2);
         }
       }
 
       const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-      const rMax = Math.max(8, meta.maxRadius - 2.0);
       const inputLen = Math.hypot(strafe, forward);
+
+      let desiredVx = 0;
+      let desiredVz = 0;
 
       if (inputLen > 0.08) {
         this.targetXZ = null;
@@ -1106,7 +1343,7 @@ export class SanctuaryEngine {
         const nS = strafe / Math.max(1, inputLen);
         const nF = forward / Math.max(1, inputLen);
 
-        // Camera forward (fx0, fz0) & camera right (rx, rz)
+        // Camera-relative world movement direction (camYaw=0 faces North -Z)
         const fx0 = Math.sin(this.camYaw);
         const fz0 = -Math.cos(this.camYaw);
         const rx = Math.cos(this.camYaw);
@@ -1114,359 +1351,331 @@ export class SanctuaryEngine {
 
         const moveX = fx0 * nF + rx * nS;
         const moveZ = fz0 * nF + rz * nS;
-        const speed = sprinting ? 13.5 : 7.6;
+        const speed = sprinting ? 13.8 : 7.8;
 
-        this.playerX += moveX * speed * dt;
-        this.playerZ += moveZ * speed * dt;
-        this.playerYaw = Math.atan2(moveX, -moveZ);
-        if (Math.abs(nS) > 0.14) this.playerFacing = nS >= 0 ? 1 : -1;
-        this.speedRatio = sprinting ? 1.0 : 0.68;
+        desiredVx = moveX * speed;
+        desiredVz = moveZ * speed;
+        // Hero rotates gracefully toward travel direction (atan2(moveX, moveZ) since character front face is +Z!)
+        this.playerYaw = Math.atan2(moveX, moveZ);
       } else if (this.targetXZ) {
-        this.targetXZ.pulse = Math.max(0, this.targetXZ.pulse - dt * 1.6);
         const dx = this.targetXZ.x - this.playerX;
         const dz = this.targetXZ.z - this.playerZ;
         const d = Math.hypot(dx, dz);
-        if (d < 0.45) {
+        if (d < 0.55) {
           this.targetXZ = null;
-          this.speedRatio = 0;
           if (this.pendingClickAction) {
             const fn = this.pendingClickAction;
             this.pendingClickAction = null;
             fn();
           }
         } else {
-          const spd = 9.2;
-          const step = Math.min(d, spd * dt);
+          const spd = d > 3.5 ? 9.6 : Math.max(3.6, d * 2.6);
           const dirX = dx / d;
           const dirZ = dz / d;
-          this.playerX += dirX * step;
-          this.playerZ += dirZ * step;
-          this.playerYaw = Math.atan2(dirX, -dirZ);
-          const rightDot = dirX * Math.cos(this.camYaw) + dirZ * Math.sin(this.camYaw);
-          if (Math.abs(rightDot) > 0.12) this.playerFacing = rightDot >= 0 ? 1 : -1;
-          this.speedRatio = 0.78;
+          desiredVx = dirX * spd;
+          desiredVz = dirZ * spd;
+          this.playerYaw = Math.atan2(dirX, dirZ);
         }
-      } else {
-        this.speedRatio = Math.max(0, this.speedRatio - dt * 5.2);
       }
 
-      // Clamp player cleanly within circular world radius
+      // Exponential acceleration & deceleration inertia
+      const accelRate = desiredVx !== 0 || desiredVz !== 0 ? 11.0 : 9.8;
+      const blend = 1 - Math.exp(-accelRate * dt);
+      this.playerVelX += (desiredVx - this.playerVelX) * blend;
+      this.playerVelZ += (desiredVz - this.playerVelZ) * blend;
+
+      this.playerX += this.playerVelX * dt;
+      this.playerZ += this.playerVelZ * dt;
+
+      // Infinite seamless exploration across outer horizon up to 540m terrain sheet radius
+      const worldEdge = 540;
       const pDist = Math.hypot(this.playerX, this.playerZ);
-      if (pDist > rMax) {
-        this.playerX = (this.playerX / pDist) * rMax;
-        this.playerZ = (this.playerZ / pDist) * rMax;
+      if (pDist > worldEdge) {
+        this.playerX = (this.playerX / pDist) * worldEdge;
+        this.playerZ = (this.playerZ / pDist) * worldEdge;
       }
 
-      // Footsteps & stride bob
+      const actualSpeed = Math.hypot(this.playerVelX, this.playerVelZ);
+      this.speedRatio = clamp(actualSpeed / 12.2, 0, 1.12);
+
+      // Waypoint ground marker
+      if (this.targetXZ) {
+        this.waypointMesh.visible = true;
+        this.waypointMesh.position.set(
+          this.targetXZ.x,
+          getTerrainHeight(this.realm, this.targetXZ.x, this.targetXZ.z) + 0.08,
+          this.targetXZ.z
+        );
+        const pulseS = 1 + 0.16 * Math.sin(this.elapsed * 6);
+        this.waypointMesh.scale.setScalar(pulseS);
+      } else {
+        this.waypointMesh.visible = false;
+      }
+
+      // Dynamic footsteps synchronized to actual stride velocity & surface terrain
       if (this.speedRatio > 0.08 && this.jumpHeight === 0) {
-        this.walkPhase += dt * (6.8 + this.speedRatio * 5.4);
-        this.footstepAccum += dt * (this.speedRatio > 0.8 ? 3.2 : 2.1);
+        this.walkPhase += dt * (5.6 + this.speedRatio * 7.2);
+        this.footstepAccum += dt * (this.speedRatio > 0.8 ? 3.2 : 2.0 + this.speedRatio * 0.65);
         if (this.footstepAccum >= 1) {
           this.footstepAccum = 0;
-          const mat = this.realm === 'beyondIce' ? 'ice' : pDist > 21 ? 'grass' : 'stone';
-          this.audio.playFootstep(mat, this.speedRatio > 0.8);
+          const surfaceMat = getGroundSurfaceMaterial(this.realm, this.playerX, this.playerZ);
+          this.audio.playFootstep(surfaceMat, this.speedRatio > 0.8);
         }
       }
 
       // Jump gravity
       if (this.jumpHeight > 0 || this.jumpVel !== 0) {
         this.jumpHeight += this.jumpVel * dt;
-        this.jumpVel -= 18.5 * dt;
+        this.jumpVel -= 19.2 * dt;
         if (this.jumpHeight <= 0) {
           this.jumpHeight = 0;
           this.jumpVel = 0;
         }
       }
 
+      // Smooth FOV sprint swell (God of War dynamic speed feel)
+      const targetFov = sprinting && this.speedRatio > 0.65 ? 63 : 56;
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+        this.camera.updateProjectionMatrix();
+      }
+
       this.updateProximity();
+    } else {
+      const stopBlend = 1 - Math.exp(-10 * dt);
+      this.playerVelX += (0 - this.playerVelX) * stopBlend;
+      this.playerVelZ += (0 - this.playerVelZ) * stopBlend;
+      this.speedRatio = Math.max(0, this.speedRatio - dt * 8);
+      this.waypointMesh.visible = false;
     }
 
-    // Companion wolf trails smoothly behind-left of explorer in 3D space
-    const wolfSideX = -Math.cos(this.playerYaw) * 1.45 - Math.sin(this.playerYaw) * 1.1;
-    const wolfSideZ = -Math.sin(this.playerYaw) * 1.45 + Math.cos(this.playerYaw) * 1.1;
-    const desiredWX = this.playerX + wolfSideX;
-    const desiredWZ = this.playerZ + wolfSideZ;
-    this.wolfX += (desiredWX - this.wolfX) * Math.min(1, dt * 3.8);
-    this.wolfZ += (desiredWZ - this.wolfZ) * Math.min(1, dt * 3.8);
+    // Update God-of-War Spring-Arm 3D Camera BEFORE billboard tracking so zero frame lag occurs
+    const playerGroundY = getTerrainHeight(this.realm, this.playerX, this.playerZ);
+    this.updateCameraRig(dt, playerGroundY);
 
-    // Update live hover label
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+
+    // Update Player Photorealistic 3D Avatar
+    if (this.playerRig) {
+      this.playerRig.root.visible = this.mode === 'playing' && this.cameraMode !== 'first-person';
+      this.playerRig.root.position.set(this.playerX, playerGroundY, this.playerZ);
+      updatePhotorealHumanAnimation(this.playerRig, {
+        time: this.elapsed,
+        walkPhase: this.walkPhase,
+        speedRatio: this.speedRatio,
+        camX,
+        camZ,
+        worldX: this.playerX,
+        worldZ: this.playerZ,
+        sitting: this.sittingAtFire,
+        jumpOffset: this.jumpHeight,
+      });
+    }
+
+    // Directional Sun Shadow frustum glides seamlessly with Hero across all kilometers of open world
+    if (this.webglReady) {
+      this.sunLight.position.set(this.playerX + 26, playerGroundY + 42, this.playerZ - 24);
+      this.sunLight.target.position.set(this.playerX, playerGroundY, this.playerZ);
+      this.sunLight.target.updateMatrixWorld();
+    }
+
+    // Update Living Non-Repeating Photorealistic 3D NPCs (Strolling, Breathing, Turning & Conversing!)
+    for (const c of this.placedChars) {
+      const dPlayer = distXZ(c.x, c.z, this.playerX, this.playerZ);
+      const isConversing = this.activeCharacter?.id === c.def.id;
+
+      if (c.stationary || isConversing || dPlayer < 5.2) {
+        c.speedRatio = Math.max(0, c.speedRatio - dt * 3.5);
+        c.yaw = Math.atan2(this.playerX - c.x, this.playerZ - c.z);
+      } else if (c.waitTimer > 0) {
+        c.speedRatio = Math.max(0, c.speedRatio - dt * 3.2);
+        c.waitTimer -= dt;
+        if (c.waitTimer <= 0) {
+          const ang = (this.elapsed * 0.73 + c.phase * 2.7) % (Math.PI * 2);
+          const rad = 1.6 + ((c.phase * 3.1 + this.elapsed) % 2.4);
+          c.targetX = c.homeX + Math.cos(ang) * rad;
+          c.targetZ = c.homeZ + Math.sin(ang) * rad;
+        }
+      } else {
+        const dx = c.targetX - c.x;
+        const dz = c.targetZ - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.28) {
+          c.waitTimer = 3.5 + ((c.phase * 1.9 + this.elapsed * 0.1) % 4.5);
+          c.speedRatio = Math.max(0, c.speedRatio - dt * 3.2);
+        } else {
+          const strollSpeed = 1.3;
+          const step = Math.min(d, strollSpeed * dt);
+          c.x += (dx / d) * step;
+          c.z += (dz / d) * step;
+          c.speedRatio = Math.min(0.45, c.speedRatio + dt * 2.4);
+          c.walkPhase += dt * (4.6 + c.speedRatio * 4.8);
+          c.yaw = Math.atan2(dx, dz);
+        }
+      }
+
+      const gy = getTerrainHeight(this.realm, c.x, c.z);
+      c.rig.root.position.set(c.x, gy, c.z);
+      updatePhotorealHumanAnimation(c.rig, {
+        time: this.elapsed,
+        walkPhase: c.walkPhase,
+        speedRatio: c.speedRatio,
+        camX,
+        camZ,
+        worldX: c.x,
+        worldZ: c.z,
+        speaking: isConversing,
+        phaseOffset: c.phase,
+      });
+
+      // Keep raycast metadata coordinates synced with live NPC positions
+      if (c.rig.root.userData?.interact) {
+        (c.rig.root.userData.interact as InteractiveUserData).worldX = c.x;
+        (c.rig.root.userData.interact as InteractiveUserData).worldZ = c.z;
+      }
+    }
+
+    // Animate Summoned Time Guest
+    if (this.guestRig && this.summonedGuest) {
+      const gx = this.timeMachinePos[0] - 2.1;
+      const gz = this.timeMachinePos[1] + 1.1;
+      updatePhotorealHumanAnimation(this.guestRig.rig, {
+        time: this.elapsed,
+        walkPhase: 0,
+        speedRatio: 0,
+        camX,
+        camZ,
+        worldX: gx,
+        worldZ: gz,
+        speaking: this.activeTimeGuest?.id === this.summonedGuest.id,
+      });
+    }
+
+    // Throttled Hover Raycast Label
     if (this.mode === 'playing' && !this.hasActiveOverlay() && !this.uiOverlayOpen) {
-      this.updateHoverLabel();
+      if (this.elapsed - this.lastHoverCheck > 0.05) {
+        this.lastHoverCheck = this.elapsed;
+        this.updateHoverLabel();
+      }
     } else {
       this.hoverLabel = null;
     }
   }
 
-  private updateHoverLabel(): void {
-    const cam = this.currentCam;
-    const { x: mx, y: my } = this.mousePos;
+  private updateCameraRig(dt: number, playerGroundY: number): void {
+    const fx = Math.sin(this.camYaw);
+    const fz = -Math.cos(this.camYaw);
+    const rx = Math.cos(this.camYaw);
+    const rz = Math.sin(this.camYaw);
 
-    for (const c of this.placedChars) {
-      const pr = projectPoint3D(cam, c.x, 1.0, c.z);
-      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(28, pr.scale * 0.65)) {
-        const top = projectPoint3D(cam, c.x, 2.05, c.z);
-        this.hoverLabel = { text: c.def.name, sub: c.def.role, x: pr.sx, y: (top ? top.sy : pr.sy - 60) - 10 };
-        return;
-      }
-    }
-    for (const st of this.placedTech) {
-      const pr = projectPoint3D(cam, st.x, 1.2, st.z);
-      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(24, pr.scale * 0.72)) {
-        this.hoverLabel = { text: st.def.name, sub: st.def.category, x: pr.sx, y: pr.sy - 36 };
-        return;
-      }
-    }
-    for (const l of this.placedLecterns) {
-      const pr = projectPoint3D(cam, l.x, 0.85, l.z);
-      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(22, pr.scale * 0.65)) {
-        this.hoverLabel = { text: l.def.label, sub: l.def.libraryName, x: pr.sx, y: pr.sy - 36 };
-        return;
-      }
-    }
-    for (const a of this.placedArtifacts) {
-      const pr = projectPoint3D(cam, a.x, 0.9, a.z);
-      if (pr && pr.cz < 48 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(22, pr.scale * 0.65)) {
-        this.hoverLabel = { text: a.def.title, sub: a.def.subtitle, x: pr.sx, y: pr.sy - 36 };
-        return;
-      }
-    }
-    for (const n of this.placedNodes) {
-      const pr = projectPoint3D(cam, n.x, 1.1, n.z);
-      if (pr && pr.cz < 64 && Math.hypot(mx - pr.sx, my - pr.sy) < Math.max(24, pr.scale * 0.72)) {
-        this.hoverLabel = { text: n.def.title, sub: `${n.def.frequencyHz} Hz · ${n.def.theme}`, x: pr.sx, y: pr.sy - 38 };
-        return;
-      }
-    }
-    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 1.6, this.timeMachinePos[1]);
-    if (tmPr && tmPr.cz < 55 && Math.hypot(mx - tmPr.sx, my - tmPr.sy) < Math.max(30, tmPr.scale * 1.15)) {
-      this.hoverLabel = { text: 'Chronos Time Gate', sub: 'Summon any historical era', x: tmPr.sx, y: tmPr.sy - 56 };
+    const cosP = Math.cos(this.camPitch);
+    const sinP = Math.sin(this.camPitch);
+
+    if (this.cameraMode === 'first-person') {
+      const eyeY = playerGroundY + 1.66 + this.jumpHeight;
+      _v1.set(this.playerX, eyeY, this.playerZ);
+      _v2.set(
+        this.playerX + fx * cosP * 10,
+        eyeY - sinP * 10,
+        this.playerZ + fz * cosP * 10
+      );
+      this.camera.position.copy(_v1);
+      this.camera.lookAt(_v2);
+      this.camInitialized = true;
       return;
     }
-    const archPr = projectPoint3D(cam, this.archwayPos[0], 2.5, this.archwayPos[1]);
-    if (archPr && archPr.cz < 55 && Math.hypot(mx - archPr.sx, my - archPr.sy) < Math.max(36, archPr.scale * 1.6)) {
-      this.hoverLabel = {
-        text: this.realm === 'surface' ? 'Enter Hidden Sanctuary' : 'Return to Surface',
-        sub: 'Portal Gate',
-        x: archPr.sx,
-        y: archPr.sy - 48,
-      };
+
+    // God-of-War Right-Shoulder Spring Arm ('cinematic') or Wide Epic Vista ('overview')
+    const baseDist = this.cameraMode === 'overview' ? 9.8 : 3.25;
+    const dist = baseDist * this.camDistanceScale;
+    const shoulderOffset = this.cameraMode === 'overview' ? 0 : 0.62 * clamp(dist / 3.4, 0.55, 1.35);
+
+    const focusY = playerGroundY + (this.cameraMode === 'overview' ? 1.85 : 1.48) + this.jumpHeight * 0.6;
+    _v2.set(
+      this.playerX + rx * shoulderOffset,
+      focusY,
+      this.playerZ + rz * shoulderOffset
+    );
+
+    let desX = _v2.x - fx * cosP * dist;
+    let desY = _v2.y + sinP * dist + 0.25;
+    let desZ = _v2.z - fz * cosP * dist;
+
+    // Ground/terrain clearance anti-clipping
+    const minGround = getTerrainHeight(this.realm, desX, desZ) + 0.42;
+    if (desY < minGround) desY = minGround;
+
+    _v1.set(desX, desY, desZ);
+
+    if (!this.camInitialized) {
+      this.camCurrentPos.copy(_v1);
+      this.camCurrentLook.copy(_v2);
+      this.camInitialized = true;
+    } else {
+      const damp = 1 - Math.exp(-15.5 * dt);
+      this.camCurrentPos.lerp(_v1, damp);
+      this.camCurrentLook.lerp(_v2, damp);
+    }
+
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+  }
+
+  private updateHoverLabel(): void {
+    const ndcX = this.pointerLocked ? 0 : (this.mousePos.x / Math.max(1, this.viewW)) * 2 - 1;
+    const ndcY = this.pointerLocked ? 0 : -(this.mousePos.y / Math.max(1, this.viewH)) * 2 + 1;
+    const picked = this.pickInteractiveAtNDC(ndcX, ndcY);
+    if (!picked) {
+      this.hoverLabel = null;
       return;
     }
-    this.hoverLabel = null;
+    const gy = getTerrainHeight(this.realm, picked.worldX, picked.worldZ);
+    _projVec.set(picked.worldX, gy + 2.15, picked.worldZ).project(this.camera);
+    if (_projVec.z > 1) {
+      this.hoverLabel = null;
+      return;
+    }
+    this.hoverLabel = {
+      text: picked.label,
+      sub: picked.sub,
+      x: (_projVec.x * 0.5 + 0.5) * this.viewW,
+      y: (-_projVec.y * 0.5 + 0.5) * this.viewH,
+    };
   }
 
   private render(): void {
     if (this.mode === 'title') {
+      if (this.webglReady) {
+        this.renderer.domElement.style.display = 'none';
+      }
       this.renderTitleHeroScene();
       return;
     }
 
-    const ctx = this.ctx;
-    const art = REALM_ART[this.realm];
-    const meta = REALM_META[this.realm];
-    const cam = this.computeActiveCamera();
-    this.currentCam = cam;
-
-    ctx.fillStyle = '#090d14';
-    ctx.fillRect(0, 0, this.viewW, this.viewH);
-
-    // 1. Seamless 360° Cylindrical Skybox & Distant Citadel Skyline
-    const img = this.images[art.imageSrc];
-    drawSkyPanorama360(ctx, cam, img, this.realm, {
-      top: colorIntToHex(meta.skyTop),
-      mid: colorIntToHex(meta.skyMid),
-      horizon: colorIntToHex(meta.skyHorizon),
-    });
-
-    // 2. Animated Sky Airships & Birds across 360° skybox
-    if (this.realm !== 'surface') {
-      this.drawSkyAirships(ctx, cam);
-    }
-    this.drawSkyBirds(ctx, cam);
-
-    // 3. True 3D Perspective-Projected Ground Plane, Bridges & Reflecting Water Canals
-    const bufW = this.quality === 'low' ? 220 : this.quality === 'medium' ? 280 : 340;
-    const bufH = Math.round(bufW * (this.viewH / Math.max(1, this.viewW)));
-    renderPerspectiveGround(ctx, cam, this.realm, this.elapsed, bufW, Math.max(120, bufH));
-
-    // 4. Ground Click-to-Walk Destination Ring & 3D Aether Pulse Waves
-    this.drawGroundIndicators(ctx, cam);
-
-    // 5. Gather ALL 3D Entities, Architecture, Landmarks, Wolf & Player for Back-to-Front Depth Sorting
-    const queue: Renderable3D[] = [];
-
-    // Architectural & botanical props (columns, arched gates, pavilions, hangars, oaks, palms, sakura, pines)
-    for (const prop of this.worldProps) {
-      const pr = projectPoint3D(cam, prop.x, 0, prop.z);
-      if (!pr || pr.cz > 125) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => drawWorldProp3D(ctx, cam, prop, this.elapsed),
-      });
+    if (this.webglReady) {
+      this.renderer.domElement.style.display = 'block';
+      this.renderer.render(this.scene, this.camera);
     }
 
-    // Campfire
-    const firePr = projectPoint3D(cam, this.campfirePos[0], 0, this.campfirePos[1]);
-    if (firePr && firePr.cz < 95) {
-      queue.push({
-        depth: firePr.cz,
-        draw: () => this.drawCampfire3D(ctx, cam),
-      });
-    }
+    // Draw clean lightweight HUD overlay (Compass + Bursts + Hover Nameplate)
+    const ctx = this.hudCtx;
+    ctx.clearRect(0, 0, this.viewW, this.viewH);
 
-    // Chronos Time Gate
-    const tmPr = projectPoint3D(cam, this.timeMachinePos[0], 0, this.timeMachinePos[1]);
-    if (tmPr && tmPr.cz < 105) {
-      queue.push({
-        depth: tmPr.cz,
-        draw: () => this.drawTimeGate3D(ctx, cam),
-      });
-    }
-
-    // Veil Portal Beacon
-    const archPr = projectPoint3D(cam, this.archwayPos[0], 0, this.archwayPos[1]);
-    if (archPr && archPr.cz < 105) {
-      queue.push({
-        depth: archPr.cz,
-        draw: () => this.drawVeilPortal3D(ctx, cam),
-      });
-    }
-
-    // Discovery Crystal Nodes
-    for (const n of this.placedNodes) {
-      const pr = projectPoint3D(cam, n.x, 0, n.z);
-      if (!pr || pr.cz > 95) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => this.drawNode3D(ctx, cam, n),
-      });
-    }
-
-    // Artifacts
-    for (const a of this.placedArtifacts) {
-      const pr = projectPoint3D(cam, a.x, 0, a.z);
-      if (!pr || pr.cz > 85) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => this.drawArtifact3D(ctx, cam, a),
-      });
-    }
-
-    // Library Lecterns
-    for (const l of this.placedLecterns) {
-      const pr = projectPoint3D(cam, l.x, 0, l.z);
-      if (!pr || pr.cz > 85) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => this.drawLectern3D(ctx, cam, l),
-      });
-    }
-
-    // Tech Stations
-    for (const st of this.placedTech) {
-      const pr = projectPoint3D(cam, st.x, 0, st.z);
-      if (!pr || pr.cz > 90) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => this.drawTechStation3D(ctx, cam, st),
-      });
-    }
-
-    // Historical & Fictional NPCs (true depth-sorted photorealistic figures)
-    for (const c of this.placedChars) {
-      const pr = projectPoint3D(cam, c.x, 0, c.z);
-      if (!pr || pr.cz > 85) continue;
-      queue.push({
-        depth: pr.cz,
-        draw: () => this.drawCharacter3D(ctx, cam, c),
-      });
-    }
-
-    // Summoned Time Travel Guest
-    if (this.summonedGuest) {
-      const gx = this.timeMachinePos[0] - 2.0;
-      const gz = this.timeMachinePos[1] + 1.0;
-      const pr = projectPoint3D(cam, gx, 0, gz);
-      if (pr && pr.cz < 85) {
-        queue.push({
-          depth: pr.cz,
-          draw: () => this.drawSummonedGuest3D(ctx, cam, gx, gz),
-        });
+    // Interactive sparkles
+    if (this.bursts.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const bp of this.bursts) {
+        const a = Math.max(0, 1 - bp.life / bp.maxLife);
+        ctx.fillStyle = `rgba(${bp.color}, ${a})`;
+        ctx.beginPath();
+        ctx.arc(bp.x, bp.y, bp.r * a + 0.8, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.restore();
     }
 
-    // Silver Timber Wolf Companion & Player Explorer (in 3rd-person / overview modes)
-    if (this.cameraMode !== 'first-person') {
-      if (art.showWolfCompanion) {
-        const wPr = projectPoint3D(cam, this.wolfX, 0, this.wolfZ);
-        if (wPr && wPr.cz > 0.35) {
-          const wScale = clamp((0.88 * cam.focal) / wPr.cz / 88, 0.14, 2.2);
-          const relYaw = wrapAngle(this.playerYaw - cam.yaw);
-          const wFacing: 1 | -1 = Math.sin(relYaw) < -0.15 ? -1 : 1;
-          queue.push({
-            depth: wPr.cz,
-            draw: () =>
-              drawWolfCompanion2D(
-                ctx,
-                wPr.sx,
-                wPr.sy,
-                wScale,
-                this.elapsed,
-                this.walkPhase,
-                this.speedRatio,
-                wFacing
-              ),
-          });
-        }
-      }
-
-      const pPr = projectPoint3D(cam, this.playerX, 0, this.playerZ);
-      if (pPr && pPr.cz > 0.45) {
-        const pScale = clamp((1.84 * cam.focal) / pPr.cz / 192, 0.16, 2.4);
-        const relYaw = wrapAngle(this.playerYaw - cam.yaw);
-        queue.push({
-          depth: pPr.cz,
-          draw: () =>
-            drawCharacter2D(ctx, this.appearance, {
-              x: pPr.sx,
-              y: pPr.sy,
-              scale: pScale,
-              time: this.elapsed,
-              walkPhase: this.walkPhase,
-              speedRatio: this.speedRatio,
-              facing: this.playerFacing,
-              viewAngle: relYaw * 0.42,
-              sitting: this.sittingAtFire,
-              jumpOffset: this.jumpHeight * pPr.scale,
-              windStrength: 1.0,
-              profileId: this.activeProfileId,
-            }),
-        });
-      }
-    }
-
-    // Painter's Algorithm sort (farthest -> nearest)
-    queue.sort((a, b) => b.depth - a.depth);
-    for (const item of queue) {
-      item.draw();
-    }
-
-    // 6. Volumetric 3D Ambient Motes
-    this.drawAmbientMotes3D(ctx, cam, art);
-
-    // 7. Celebratory interactive sparkles
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const bp of this.bursts) {
-      const a = Math.max(0, 1 - bp.life / bp.maxLife);
-      ctx.fillStyle = `rgba(${bp.color}, ${a})`;
-      ctx.beginPath();
-      ctx.arc(bp.x, bp.y, bp.r * a + 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 8. Top-center Cardinal Compass HUD so player knows orientation in all 360°
     if (!this.hasActiveOverlay() && !this.uiOverlayOpen) {
       const pins: CompassPin[] = [
         ...this.placedNodes
@@ -1478,10 +1687,9 @@ export class SanctuaryEngine {
         { x: this.archwayPos[0], z: this.archwayPos[1], color: '#78e8ff', priority: 2 },
         { x: this.timeMachinePos[0], z: this.timeMachinePos[1], color: '#ffd984', priority: 2 },
       ];
-      drawCompassHUD(ctx, this.viewW, cam.yaw, this.playerX, this.playerZ, pins);
+      drawCompassHUD(ctx, this.viewW, this.camYaw, this.playerX, this.playerZ, pins);
     }
 
-    // 9. Crisp hover nameplate
     if (this.hoverLabel) {
       this.drawFloatingTag(ctx, this.hoverLabel.text, this.hoverLabel.sub, this.hoverLabel.x, this.hoverLabel.y);
     }
@@ -1489,7 +1697,7 @@ export class SanctuaryEngine {
 
   /** Preserves the iconic golden-hour hero overview landing framing on Title screen. */
   private renderTitleHeroScene(): void {
-    const ctx = this.ctx;
+    const ctx = this.hudCtx;
     const art = REALM_ART.surface;
     const img = this.images[art.imageSrc];
     ctx.fillStyle = '#090d14';
@@ -1504,16 +1712,6 @@ export class SanctuaryEngine {
     }
 
     const playerScale = clamp(this.viewH / 285, 1.45, 2.75);
-    drawWolfCompanion2D(
-      ctx,
-      this.viewW * 0.365,
-      this.viewH * 0.92,
-      playerScale * 0.96,
-      this.elapsed,
-      0,
-      0,
-      1
-    );
     drawCharacter2D(ctx, this.appearance, {
       x: this.viewW * 0.5,
       y: this.viewH * 0.915,
@@ -1527,529 +1725,49 @@ export class SanctuaryEngine {
     });
   }
 
-  private drawSkyAirships(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    const normYaw = (((cam.yaw / (Math.PI * 2)) % 1) + 1) % 1;
-    for (const s of this.airships) {
-      let relU = s.u - normYaw;
-      while (relU > 0.5) relU -= 1;
-      while (relU < -0.5) relU += 1;
-      if (Math.abs(relU) > 0.35) continue;
-
-      const x = this.viewW * 0.5 + relU * this.viewW * 1.9;
-      const y = cam.horizonY - (0.35 - s.v) * this.viewH * 0.85 + Math.sin(this.elapsed * 0.7 + s.bobPhase) * 6;
-      const sc = s.scale * clamp(this.viewH / 760, 0.55, 1.15);
-      const dir = s.speed >= 0 ? 1 : -1;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(dir * sc, sc);
-      ctx.fillStyle = '#3f2818';
-      ctx.beginPath();
-      ctx.moveTo(-16, 16);
-      ctx.lineTo(14, 16);
-      ctx.lineTo(18, 10);
-      ctx.lineTo(-18, 10);
-      ctx.closePath();
-      ctx.fill();
-      const eg = ctx.createLinearGradient(-34, -22, 34, 4);
-      eg.addColorStop(0, '#c89b62');
-      eg.addColorStop(0.45, '#f2d9a8');
-      eg.addColorStop(1, '#6b4728');
-      ctx.fillStyle = eg;
-      ctx.beginPath();
-      ctx.ellipse(0, -10, 32, 13.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  private drawSkyBirds(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    const normYaw = (((cam.yaw / (Math.PI * 2)) % 1) + 1) % 1;
+  private drawFloatingTag(
+    ctx: CanvasRenderingContext2D,
+    title: string,
+    sub: string,
+    x: number,
+    y: number
+  ): void {
     ctx.save();
-    ctx.strokeStyle = 'rgba(25, 32, 42, 0.74)';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 1.6;
-    for (const b of this.birds) {
-      let relU = b.u - normYaw;
-      while (relU > 0.5) relU -= 1;
-      while (relU < -0.5) relU += 1;
-      if (Math.abs(relU) > 0.35) continue;
-      const bx = this.viewW * 0.5 + relU * this.viewW * 1.9;
-      const by = Math.max(24, cam.horizonY - (0.38 - b.v) * this.viewH * 0.75);
-      const flap = Math.sin(b.wingPhase) * b.size * 0.65;
-      ctx.beginPath();
-      ctx.moveTo(bx - b.size, by + flap);
-      ctx.quadraticCurveTo(bx - b.size * 0.45, by - Math.abs(flap) * 0.4 - 1.5, bx, by);
-      ctx.quadraticCurveTo(bx + b.size * 0.45, by - Math.abs(flap) * 0.4 - 1.5, bx + b.size, by + flap);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  private drawGroundIndicators(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    if (this.targetXZ) {
-      const tp = projectPoint3D(cam, this.targetXZ.x, 0.02, this.targetXZ.z);
-      if (tp && tp.cz < 75) {
-        const rad = Math.max(8, tp.scale * (0.45 + 0.12 * Math.sin(this.elapsed * 6)));
-        ctx.save();
-        ctx.strokeStyle = 'rgba(246, 214, 134, 0.85)';
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.ellipse(tp.sx, tp.sy, rad, rad * 0.38, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    for (const pw of this.pulses) {
-      const pt = projectPoint3D(cam, pw.x, 0.04, pw.z);
-      if (!pt) continue;
-      const rPx = Math.max(12, pw.radius * pt.scale);
-      ctx.save();
-      ctx.strokeStyle = `rgba(${pw.color}, ${pw.alpha * 0.85})`;
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.ellipse(pt.sx, pt.sy, rPx, rPx * 0.35, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  private drawCampfire3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    const pt = projectPoint3D(cam, this.campfirePos[0], 0, this.campfirePos[1]);
-    if (!pt) return;
-    const s = clamp(pt.scale * 0.018, 0.25, 1.8);
-    const flicker = 0.84 + 0.16 * Math.sin(this.elapsed * 10.2) + 0.08 * Math.sin(this.elapsed * 17.7);
-
-    ctx.save();
-    const spill = ctx.createRadialGradient(pt.sx, pt.sy, 4, pt.sx, pt.sy, 86 * s * flicker);
-    spill.addColorStop(0, 'rgba(255, 198, 92, 0.48)');
-    spill.addColorStop(0.45, 'rgba(255, 118, 28, 0.22)');
-    spill.addColorStop(1, 'rgba(255, 82, 12, 0)');
-    ctx.fillStyle = spill;
-    ctx.beginPath();
-    ctx.ellipse(pt.sx, pt.sy, 86 * s * flicker, 30 * s * flicker, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2;
-      const sx = pt.sx + Math.cos(a) * 20 * s;
-      const sy = pt.sy + Math.sin(a) * 6.8 * s;
-      ctx.fillStyle = i % 2 === 0 ? '#5c544a' : '#3a342e';
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, 6.2 * s, 4.2 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#332016';
-    ctx.lineWidth = Math.max(2, 6 * s);
-    ctx.beginPath();
-    ctx.moveTo(pt.sx - 15 * s, pt.sy + 3 * s);
-    ctx.lineTo(pt.sx + 14 * s, pt.sy - 3 * s);
-    ctx.moveTo(pt.sx + 15 * s, pt.sy + 4 * s);
-    ctx.lineTo(pt.sx - 13 * s, pt.sy - 2 * s);
-    ctx.stroke();
-
-    ctx.globalCompositeOperation = 'lighter';
-    for (let t = -1; t <= 1; t++) {
-      const lean = Math.sin(this.elapsed * (8.5 + t * 2) + t) * 4 * s;
-      const h = (t === 0 ? 40 : 28) * s * flicker;
-      const fx = pt.sx + t * 6.5 * s;
-      const flg = ctx.createLinearGradient(fx, pt.sy + 2, fx + lean, pt.sy - h);
-      flg.addColorStop(0, 'rgba(255, 250, 212, 0.95)');
-      flg.addColorStop(0.32, 'rgba(255, 168, 42, 0.85)');
-      flg.addColorStop(0.75, 'rgba(232, 68, 12, 0.55)');
-      flg.addColorStop(1, 'rgba(180, 24, 6, 0)');
-      ctx.fillStyle = flg;
-      ctx.beginPath();
-      ctx.moveTo(fx - 7 * s, pt.sy + 2);
-      ctx.quadraticCurveTo(fx - 4 * s + lean * 0.5, pt.sy - h * 0.65, fx + lean, pt.sy - h);
-      ctx.quadraticCurveTo(fx + 6 * s + lean * 0.5, pt.sy - h * 0.55, fx + 7 * s, pt.sy + 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  private drawTimeGate3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    const base = projectPoint3D(cam, this.timeMachinePos[0], 0, this.timeMachinePos[1]);
-    const center = projectPoint3D(cam, this.timeMachinePos[0], 1.75, this.timeMachinePos[1]);
-    if (!base || !center) return;
-    const rPx = Math.max(12, center.scale * 1.15);
-
-    ctx.save();
-    const sh = ctx.createRadialGradient(base.sx, base.sy, 2, base.sx, base.sy, rPx * 1.25);
-    sh.addColorStop(0, 'rgba(8, 10, 14, 0.6)');
-    sh.addColorStop(1, 'rgba(8, 10, 14, 0)');
-    ctx.fillStyle = sh;
-    ctx.beginPath();
-    ctx.ellipse(base.sx, base.sy, rPx * 1.25, rPx * 0.34, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Stone plinth
-    ctx.fillStyle = '#5c5244';
-    ctx.fillRect(base.sx - rPx * 0.85, base.sy - rPx * 0.32, rPx * 1.7, rPx * 0.32);
-
-    ctx.translate(center.sx, center.sy);
-    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, rPx * 1.45);
-    glow.addColorStop(0, 'rgba(130, 238, 255, 0.78)');
-    glow.addColorStop(0.5, 'rgba(232, 194, 108, 0.32)');
-    glow.addColorStop(1, 'rgba(130, 232, 255, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(0, 0, rPx * 1.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#d8aa4c';
-    ctx.lineWidth = Math.max(2, rPx * 0.14);
-    ctx.beginPath();
-    ctx.arc(0, 0, rPx, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.save();
-    ctx.rotate(this.elapsed * 0.85);
-    ctx.strokeStyle = '#ffe094';
-    ctx.lineWidth = Math.max(1.2, rPx * 0.08);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rPx * 0.8, rPx * 0.36, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rPx * 0.8, rPx * 0.36, Math.PI * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    const core = ctx.createRadialGradient(0, 0, 1, 0, 0, rPx * 0.45);
-    core.addColorStop(0, '#ffffff');
-    core.addColorStop(0.45, '#8eeaff');
-    core.addColorStop(1, 'rgba(32, 148, 232, 0)');
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(0, 0, rPx * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawVeilPortal3D(ctx: CanvasRenderingContext2D, cam: Camera3D): void {
-    const base = projectPoint3D(cam, this.archwayPos[0], 0, this.archwayPos[1]);
-    const center = projectPoint3D(cam, this.archwayPos[0], 2.4, this.archwayPos[1]);
-    if (!base || !center) return;
-    const w = Math.max(16, center.scale * 1.45);
-    const h = Math.max(24, base.sy - center.sy);
-
-    ctx.save();
-    // Carved archway pillars
-    ctx.fillStyle = '#c4b89e';
-    ctx.fillRect(base.sx - w, center.sy - h * 0.3, w * 0.28, h * 1.3);
-    ctx.fillRect(base.sx + w * 0.72, center.sy - h * 0.3, w * 0.28, h * 1.3);
-    ctx.strokeStyle = '#e8dcc2';
-    ctx.lineWidth = Math.max(3, w * 0.22);
-    ctx.beginPath();
-    ctx.arc(base.sx, center.sy - h * 0.25, w * 0.86, Math.PI, 0);
-    ctx.stroke();
-
-    // Vertical portal aperture energy
-    const col = this.realm === 'surface' ? '100, 224, 255' : '255, 214, 128';
-    const pg = ctx.createRadialGradient(center.sx, center.sy, 2, center.sx, center.sy, w * 0.95);
-    pg.addColorStop(0, '#ffffff');
-    pg.addColorStop(0.45, `rgba(${col}, 0.65)`);
-    pg.addColorStop(1, `rgba(${col}, 0)`);
-    ctx.fillStyle = pg;
-    ctx.beginPath();
-    ctx.ellipse(center.sx, center.sy + h * 0.15, w * 0.68, h * 0.82, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawNode3D(ctx: CanvasRenderingContext2D, cam: Camera3D, n: PlacedItem3D<DiscoveryNodeDef>): void {
-    const bobY = 1.05 + Math.sin(this.elapsed * 2.2 + n.phase) * 0.18;
-    const base = projectPoint3D(cam, n.x, 0, n.z);
-    const pt = projectPoint3D(cam, n.x, bobY, n.z);
-    if (!base || !pt) return;
-    const sc = clamp(pt.scale * 0.022, 0.24, 1.9);
-    const done = this.discoveredIds.has(n.def.id);
-    const rgb = hexToRgbStr(done ? '#8cffca' : n.def.accentHex);
-
-    ctx.save();
-    const g = ctx.createRadialGradient(pt.sx, pt.sy, 1, pt.sx, pt.sy, 28 * sc);
-    g.addColorStop(0, `rgba(${rgb}, ${done ? 0.5 : 0.78})`);
-    g.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, 28 * sc, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(${rgb}, 0.88)`;
-    ctx.beginPath();
-    ctx.moveTo(pt.sx, pt.sy - 16 * sc);
-    ctx.lineTo(pt.sx + 9 * sc, pt.sy + 2 * sc);
-    ctx.lineTo(pt.sx, pt.sy + 14 * sc);
-    ctx.lineTo(pt.sx - 9 * sc, pt.sy + 2 * sc);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-    ctx.beginPath();
-    ctx.moveTo(pt.sx, pt.sy - 16 * sc);
-    ctx.lineTo(pt.sx + 2 * sc, pt.sy + 2 * sc);
-    ctx.lineTo(pt.sx - 9 * sc, pt.sy + 2 * sc);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 252, 236, 0.9)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  private drawArtifact3D(ctx: CanvasRenderingContext2D, cam: Camera3D, a: PlacedItem3D<ArtifactDef>): void {
-    const bobY = 0.95 + Math.sin(this.elapsed * 1.9 + a.phase) * 0.14;
-    const pt = projectPoint3D(cam, a.x, bobY, a.z);
-    if (!pt) return;
-    const sc = clamp(pt.scale * 0.022, 0.24, 1.8);
-    const found = this.artifactIds.has(a.def.id);
-
-    ctx.save();
-    const rg = ctx.createRadialGradient(pt.sx, pt.sy, 2, pt.sx, pt.sy, 22 * sc);
-    rg.addColorStop(0, `rgba(${hexToRgbStr(found ? '#8cffc8' : '#ffd884')}, 0.52)`);
-    rg.addColorStop(1, 'rgba(255, 216, 132, 0)');
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, 22 * sc, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = found ? '#163026' : '#241b12';
-    ctx.strokeStyle = found ? '#8cffc8' : '#f2d084';
-    ctx.lineWidth = Math.max(1.2, 2.2 * sc);
-    ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, 11 * sc, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = found ? '#9effd2' : a.def.accentHex;
-    ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, 4.6 * sc, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawLectern3D(ctx: CanvasRenderingContext2D, cam: Camera3D, l: PlacedItem3D<LibraryLecternDef>): void {
-    const pt = projectPoint3D(cam, l.x, 0, l.z);
-    if (!pt) return;
-    const sc = clamp(pt.scale * 0.022, 0.24, 1.8);
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(10, 8, 6, 0.45)';
-    ctx.beginPath();
-    ctx.ellipse(pt.sx, pt.sy + 1, 14 * sc, 4 * sc, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#4a311e';
-    ctx.fillRect(pt.sx - 4 * sc, pt.sy - 22 * sc, 8 * sc, 22 * sc);
-    ctx.fillStyle = '#fbf0d2';
-    ctx.strokeStyle = '#c89b44';
-    ctx.lineWidth = Math.max(1, 1.4 * sc);
-    ctx.beginPath();
-    ctx.moveTo(pt.sx, pt.sy - 28 * sc);
-    ctx.lineTo(pt.sx - 13 * sc, pt.sy - 25 * sc);
-    ctx.lineTo(pt.sx - 12 * sc, pt.sy - 16 * sc);
-    ctx.lineTo(pt.sx, pt.sy - 19 * sc);
-    ctx.lineTo(pt.sx + 12 * sc, pt.sy - 16 * sc);
-    ctx.lineTo(pt.sx + 13 * sc, pt.sy - 25 * sc);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  private drawTechStation3D(ctx: CanvasRenderingContext2D, cam: Camera3D, st: PlacedItem3D<TechStationDef>): void {
-    const pt = projectPoint3D(cam, st.x, 1.15, st.z);
-    if (!pt) return;
-    const sc = clamp(pt.scale * 0.024, 0.24, 1.9);
-    const mastered = this.masteredTechIds.has(st.def.id);
-    const col = mastered ? '#ffe48c' : st.def.accentHex;
-    const rgb = hexToRgbStr(col);
-
-    ctx.save();
-    ctx.translate(pt.sx, pt.sy);
-    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 32 * sc);
-    g.addColorStop(0, `rgba(${rgb}, 0.72)`);
-    g.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, 32 * sc, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = mastered ? '#ffe8a2' : '#d8b468';
-    ctx.lineWidth = Math.max(1.2, 2.2 * sc);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 17 * sc, 7 * sc, this.elapsed * 0.9, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = col;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 17 * sc, 7 * sc, -this.elapsed * 1.15, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.4 * sc, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawCharacter3D(ctx: CanvasRenderingContext2D, cam: Camera3D, c: PlacedItem3D<CharacterDef>): void {
-    const pt = projectPoint3D(cam, c.x, 0, c.z);
-    if (!pt) return;
-    const isNear = this.nearbyCharacter?.id === c.def.id;
-    const met = this.metIds.has(c.def.id);
-    const drawH = clamp((1.82 * cam.focal) / pt.cz, 22, 420);
-    const spriteKey = resolveNpcSpriteKey(c.def);
-    const sprite = getCharacterSprite(spriteKey);
-
-    ctx.save();
-    ctx.translate(pt.sx, pt.sy);
-
-    if (isNear) {
-      const hg = ctx.createRadialGradient(0, 0, 2, 0, 0, drawH * 0.36);
-      hg.addColorStop(0, `rgba(${hexToRgbStr(c.def.accentHex)}, 0.55)`);
-      hg.addColorStop(1, `rgba(${hexToRgbStr(c.def.accentHex)}, 0)`);
-      ctx.fillStyle = hg;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, drawH * 0.36, drawH * 0.09, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const shGrad = ctx.createRadialGradient(0, 1, 2, 0, 1, drawH * 0.25);
-    shGrad.addColorStop(0, 'rgba(8, 8, 6, 0.56)');
-    shGrad.addColorStop(0.55, 'rgba(8, 8, 6, 0.24)');
-    shGrad.addColorStop(1, 'rgba(8, 8, 6, 0)');
-    ctx.fillStyle = shGrad;
-    ctx.beginPath();
-    ctx.ellipse(0, 1, drawH * 0.25, Math.max(3, drawH * 0.05), 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (sprite) {
-      const breath = Math.sin(this.elapsed * 1.9 + c.phase) * 0.01;
-      const finalH = drawH * (1 + breath);
-      const drawW = finalH * sprite.aspect;
-      // Gently face toward the player horizontally
-      const toPlayerRight = (this.playerX - c.x) * cam.rx + (this.playerZ - c.z) * cam.rz;
-      const facing: 1 | -1 = toPlayerRight < 0 ? -1 : 1;
-      ctx.save();
-      ctx.scale(facing, 1);
-      const nf = getNaturalCharacterFilter(c.def.id);
-      if (nf) ctx.filter = nf;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(sprite.canvas, -drawW * 0.5, -finalH, drawW, finalH);
-      ctx.restore();
-
-      if (isNear) {
-        this.drawFloatingTag(ctx, c.def.name, met ? 'Talk again · E' : 'Speak · Tap or E', 0, -finalH - 12);
-      }
-    }
-    ctx.restore();
-  }
-
-  private drawSummonedGuest3D(ctx: CanvasRenderingContext2D, cam: Camera3D, gx: number, gz: number): void {
-    if (!this.summonedGuest) return;
-    const pt = projectPoint3D(cam, gx, 0, gz);
-    if (!pt) return;
-    const drawH = clamp((1.84 * cam.focal) / pt.cz, 24, 420);
-    const gKey = resolveGuestSpriteKey(this.summonedGuest);
-    const gSprite = getCharacterSprite(gKey);
-
-    ctx.save();
-    ctx.translate(pt.sx, pt.sy);
-    const gg = ctx.createRadialGradient(0, -drawH * 0.45, 4, 0, -drawH * 0.45, drawH * 0.5);
-    gg.addColorStop(0, `rgba(${hexToRgbStr(this.summonedGuest.accentHex)}, 0.42)`);
-    gg.addColorStop(1, `rgba(${hexToRgbStr(this.summonedGuest.accentHex)}, 0)`);
-    ctx.fillStyle = gg;
-    ctx.beginPath();
-    ctx.arc(0, -drawH * 0.45, drawH * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (gSprite) {
-      const breath = Math.sin(this.elapsed * 2.1) * 0.011;
-      const finalH = drawH * (1 + breath);
-      const drawW = finalH * gSprite.aspect;
-      ctx.save();
-      ctx.scale(-1, 1);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(gSprite.canvas, -drawW * 0.5, -finalH, drawW, finalH);
-      ctx.restore();
-      this.drawFloatingTag(ctx, this.summonedGuest.name, this.summonedGuest.yearLabel, 0, -finalH - 12);
-    }
-    ctx.restore();
-  }
-
-  private drawAmbientMotes3D(ctx: CanvasRenderingContext2D, cam: Camera3D, art: RealmArtConfig): void {
-    ctx.save();
-    for (const m of this.motes) {
-      const pr = projectPoint3D(cam, m.x, m.y, m.z);
-      if (!pr || pr.cz > 42) continue;
-      const twinkle = 0.45 + 0.55 * Math.sin(this.elapsed * 2.6 + m.phase);
-      const rgb = m.secondary ? art.particleSecondary : art.particleColor;
-      const rPx = clamp(m.r * (pr.scale * 0.028), 0.9, 6.5);
-      if (art.ambientTone === 'sakura') {
-        ctx.save();
-        ctx.translate(pr.sx, pr.sy);
-        ctx.rotate(this.elapsed * 1.4 + m.phase);
-        ctx.fillStyle = `rgba(${rgb}, ${0.72 * twinkle})`;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rPx * 1.7, rPx * 0.9, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else {
-        const g = ctx.createRadialGradient(pr.sx, pr.sy, 0, pr.sx, pr.sy, rPx * 2.6);
-        g.addColorStop(0, `rgba(255, 252, 240, ${0.85 * twinkle})`);
-        g.addColorStop(0.4, `rgba(${rgb}, ${0.48 * twinkle})`);
-        g.addColorStop(1, `rgba(${rgb}, 0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(pr.sx, pr.sy, rPx * 2.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
-  private drawFloatingTag(ctx: CanvasRenderingContext2D, title: string, sub: string, x: number, y: number): void {
-    ctx.save();
-    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '600 13px Inter, sans-serif';
     const w1 = ctx.measureText(title).width;
-    ctx.font = '500 10px "JetBrains Mono", monospace';
+    ctx.font = '500 11px Inter, sans-serif';
     const w2 = ctx.measureText(sub).width;
-    const padX = 12;
-    const boxW = Math.max(w1, w2) + padX * 2;
-    const boxH = 38;
-    const bx = x - boxW / 2;
-    const by = y - boxH;
+    const bw = Math.max(w1, w2) + 28;
+    const bh = 42;
+    const bx = clamp(x - bw * 0.5, 12, this.viewW - bw - 12);
+    const by = clamp(y - bh * 0.5, 14, this.viewH - bh - 14);
 
-    ctx.fillStyle = 'rgba(8, 12, 20, 0.88)';
-    ctx.strokeStyle = 'rgba(232, 207, 155, 0.65)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(10, 16, 26, 0.88)';
+    ctx.strokeStyle = 'rgba(240, 200, 120, 0.65)';
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, boxH, 7);
+    ctx.roundRect(bx, by, bw, bh, 10);
     ctx.fill();
     ctx.stroke();
 
+    ctx.fillStyle = '#fff4da';
+    ctx.font = '600 13px Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#fff5dc';
-    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(title, x, by + 16);
-    ctx.fillStyle = '#e8cf9b';
-    ctx.font = '500 9.5px "JetBrains Mono", monospace';
-    ctx.fillText(sub, x, by + 30);
+    ctx.fillText(title, bx + bw * 0.5, by + 18);
+    ctx.fillStyle = 'rgba(240, 210, 148, 0.88)';
+    ctx.font = '500 11px Inter, sans-serif';
+    ctx.fillText(sub, bx + bw * 0.5, by + 33);
     ctx.restore();
   }
 
   // =========================================================================
-  // PUBLIC API (100% compatible with App.tsx contract)
+  // PUBLIC API (100% COMPATIBLE WITH APP.TSX)
   // =========================================================================
 
   public setUiOverlayOpen(open: boolean): void {
     this.uiOverlayOpen = open;
-    if (open) {
-      this.keys.clear();
-      this.joyX = 0;
-      this.joyY = 0;
+    if (open && document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
     }
   }
 
@@ -2098,34 +1816,32 @@ export class SanctuaryEngine {
     if (data.activeProfileId) {
       this.activeProfileId = data.activeProfileId;
     }
+    this.rebuildPlayerRig();
     this.rebuildRealmLayout(this.realm);
     this.mode = 'playing';
-    const rMax = Math.max(8, REALM_META[this.realm].maxRadius - 2.0);
-    const sx = Number(data.playerPos?.[0]) || REALM_META[this.realm].spawnPos[0];
-    const sz = Number(data.playerPos?.[2]) || REALM_META[this.realm].spawnPos[2];
-    const dist = Math.hypot(sx, sz);
-    this.playerX = dist > rMax ? (sx / dist) * rMax : sx;
-    this.playerZ = dist > rMax ? (sz / dist) * rMax : sz;
+    this.playerX = Number(data.playerPos?.[0]) || REALM_META[this.realm].spawnPos[0];
+    this.playerZ = Number(data.playerPos?.[2]) || REALM_META[this.realm].spawnPos[2];
     this.playerYaw = Number(data.yaw) || 0;
     this.camYaw = this.playerYaw;
-    this.camPitch = clamp(Number(data.pitch) || 0.1, -0.34, 0.5);
-    this.wolfX = this.playerX - 1.5;
-    this.wolfZ = this.playerZ + 0.9;
+    this.camPitch = clamp(Number(data.pitch) || 0.14, -1.15, 1.2);
+    this.camInitialized = false;
     this.emitState(true);
   }
 
   public setPlayerAppearance(appearance: CharacterAppearance, profileId?: string): void {
     this.appearance = appearance;
     if (profileId) this.activeProfileId = profileId;
+    this.rebuildPlayerRig();
   }
 
   public getSaveSnapshot(): GameSaveData {
     const vols = this.audio.getVolumes();
+    const gy = getTerrainHeight(this.realm, this.playerX, this.playerZ);
     return {
       version: 1,
       savedAt: Date.now(),
       realm: this.realm,
-      playerPos: [this.playerX, REALM_META[this.realm].floorY + 1.72, this.playerZ],
+      playerPos: [this.playerX, gy + 1.72, this.playerZ],
       yaw: this.camYaw,
       pitch: this.camPitch,
       discoveredIds: Array.from(this.discoveredIds),
@@ -2145,6 +1861,9 @@ export class SanctuaryEngine {
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.quality = quality;
+    if (this.webglReady) {
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality !== 'low';
+    }
     this.handleResize();
   }
 
@@ -2163,8 +1882,8 @@ export class SanctuaryEngine {
 
   public jump(): void {
     if (this.jumpHeight === 0 && !this.sittingAtFire) {
-      this.jumpVel = 7.4;
-      this.audio.playFootstep('stone', true);
+      this.jumpVel = 7.8;
+      this.audio.playFootstep(getGroundSurfaceMaterial(this.realm, this.playerX, this.playerZ), true);
     }
   }
 
@@ -2177,14 +1896,24 @@ export class SanctuaryEngine {
     this.audio.init();
     this.audio.resume();
     this.audio.playAetherPulse(this.realm === 'hidden');
-    this.pulses.push({
-      x: this.playerX,
-      z: this.playerZ,
-      radius: 1.2,
-      maxRadius: 24,
-      alpha: 1,
-      color: this.realm === 'hidden' ? '120, 232, 255' : '255, 224, 140',
-    });
+    if (this.webglReady) {
+      const geo = new THREE.RingGeometry(0.88, 1.0, 48);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: this.realm === 'hidden' ? '#78e8ff' : '#ffdf88',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(
+        this.playerX,
+        getTerrainHeight(this.realm, this.playerX, this.playerZ) + 0.12,
+        this.playerZ
+      );
+      this.pulseGroup.add(mesh);
+      this.pulses.push({ mesh, mat, radius: 1.0, maxRadius: 26 });
+    }
   }
 
   public interactNearby(): void {
@@ -2193,24 +1922,29 @@ export class SanctuaryEngine {
     if (this.nearbyCharacter) {
       this.activateCharacter(this.nearbyCharacter);
     } else if (this.nearTimeGuest && this.summonedGuest) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.activeTimeGuest = this.summonedGuest;
       this.audio.playCharacterGreeting(528);
       this.emitState(true);
     } else if (this.nearbyTech) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.discoveredTechIds.add(this.nearbyTech.id);
       this.activeTech = this.nearbyTech;
       this.audio.playTechActivate(this.techFrequencies[this.nearbyTech.id] ?? this.nearbyTech.defaultHz, 0.9);
       this.emitState(true);
     } else if (this.nearbyLectern) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.activeLectern = this.nearbyLectern;
       this.audio.playBookOpen();
       this.emitState(true);
     } else if (this.nearbyArtifact) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.artifactIds.add(this.nearbyArtifact.id);
       this.activeArtifact = this.nearbyArtifact;
       this.audio.playDiscoveryChime(this.nearbyArtifact.frequencyHz, [1, 1.25, 1.5]);
       this.emitState(true);
     } else if (this.nearbyNode) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.discoveredIds.add(this.nearbyNode.id);
       this.activeNode = this.nearbyNode;
       this.audio.playDiscoveryChime(this.nearbyNode.frequencyHz, this.nearbyNode.chordRatios);
@@ -2220,6 +1954,7 @@ export class SanctuaryEngine {
       if (this.sittingAtFire) this.standFromCampfire();
       else this.sitAtCampfire();
     } else if (this.nearTimeMachine) {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
       this.audio.playTimeJump();
       this.callbacks.onTimeMachineOpen?.();
     } else if (this.nearArchway) {
@@ -2230,7 +1965,7 @@ export class SanctuaryEngine {
   public sitAtCampfire(): void {
     this.playerX = this.campfirePos[0] + 1.85;
     this.playerZ = this.campfirePos[1] + 0.65;
-    this.playerYaw = Math.atan2(-1.85, 0.65);
+    this.playerYaw = Math.atan2(-1.85, -0.65);
     this.sittingAtFire = true;
     this.emitState(true);
   }
@@ -2287,8 +2022,7 @@ export class SanctuaryEngine {
       this.emitAetherPulse();
       const placed = this.placedTech.find((t) => t.def.id === stationId);
       if (placed) {
-        const pt = projectPoint3D(this.currentCam, placed.x, 1.2, placed.z);
-        if (pt) this.spawnBurst(pt.sx, pt.sy, '#ffe4a0', 30);
+        this.spawnWorldBurst(placed.x, 1.5, placed.z, '#ffe4a0', 30);
       }
       this.emitState(true);
       return { masteredNow: newlyMastered, distanceHz: 0 };
@@ -2330,7 +2064,7 @@ export class SanctuaryEngine {
 
   public setCameraMode(mode: 'first-person' | 'cinematic' | 'overview'): void {
     this.cameraMode = mode;
-    this.camPitch = mode === 'overview' ? 0.32 : mode === 'cinematic' ? 0.11 : 0.02;
+    this.camPitch = mode === 'overview' ? 0.36 : mode === 'cinematic' ? 0.14 : 0.02;
     this.emitState(true);
   }
 
@@ -2341,11 +2075,11 @@ export class SanctuaryEngine {
   public summonTimeTravelGuest(guest: TimeTravelGuestDef): void {
     this.summonedGuest = guest;
     this.activeTimeGuest = guest;
+    this.syncGuestRig();
     this.audio.init();
     this.audio.resume();
     this.audio.playTimeJump();
-    const pt = projectPoint3D(this.currentCam, this.timeMachinePos[0], 1.5, this.timeMachinePos[1]);
-    if (pt) this.spawnBurst(pt.sx, pt.sy, guest.accentHex, 34);
+    this.spawnWorldBurst(this.timeMachinePos[0], 1.6, this.timeMachinePos[1], guest.accentHex, 34);
     this.emitState(true);
   }
 
@@ -2386,6 +2120,9 @@ export class SanctuaryEngine {
   }
 
   public resetToTitle(): void {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
     this.closeOverlay();
     this.mode = 'title';
     this.sittingAtFire = false;
@@ -2394,19 +2131,35 @@ export class SanctuaryEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubSprites?.();
     cancelAnimationFrame(this.rafId);
+    clearTimeout(this.timeoutId);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('gamepadconnected', this.handleGamepadConnect);
     window.removeEventListener('gamepaddisconnected', this.handleGamepadDisconnect);
-    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
-    window.removeEventListener('pointermove', this.handlePointerMove);
-    window.removeEventListener('pointerup', this.handlePointerUp);
-    this.canvas.removeEventListener('wheel', this.handleWheel);
-    this.audio.dispose();
-    if (this.canvas.parentElement === this.mount) {
-      this.mount.removeChild(this.canvas);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    if (this.webglReady) {
+      const dom = this.renderer.domElement;
+      dom.removeEventListener('pointerdown', this.handlePointerDown);
+      window.removeEventListener('pointermove', this.handlePointerMove);
+      window.removeEventListener('pointerup', this.handlePointerUp);
+      dom.removeEventListener('wheel', this.handleWheel);
+      dom.removeEventListener('contextmenu', this.handleContextMenu);
+      this.currentWorld?.dispose();
+      for (const pc of this.placedChars) disposeGroupResources(pc.rig.root);
+      if (this.playerRig) disposeGroupResources(this.playerRig.root);
+      if (this.guestRig) disposeGroupResources(this.guestRig.group);
+      for (const cached of this.skyTexCache.values()) {
+        cached.bgTex.dispose();
+        cached.envTex.dispose();
+      }
+      this.defaultStudioEnv?.dispose();
+      this.pmremGenerator?.dispose();
+      this.renderer?.dispose();
     }
+    this.audio.dispose();
+    this.mount.innerHTML = '';
   }
 }

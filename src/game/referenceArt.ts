@@ -88,7 +88,7 @@ export const CHARACTER_PORTRAIT_IMAGES: Record<string, string> = {
   imhotep: assetUrl('1798742558068_07cd735a.jpg'), // Egyptian master architect studying pyramid geometry
   'adapa-sumer': assetUrl('1798742738768_5dc1e5b5.jpg'), // Ancient Mediterranean mathematician & scribe drafting geometry
   'king-tut': assetUrl('1798742913941_2d1a62ee.jpg'), // Regally adorned ancient sovereign with gold browband & filigree collar
-  'mara-voss': assetUrl('1798742742735_5a1706f3.jpg'), // Research physicist & systems analyst portrait
+  'mara-voss': assetUrl('1798743100396_2907c2d6.jpg'), // Ice Wall systems analyst & sky researcher portrait
   'elias-ward': assetUrl('1798742811466_e786542e.jpg'), // Chief engineer & timber-hall technical craftsman
 };
 

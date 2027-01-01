@@ -36,7 +36,6 @@ export interface RealmArtConfig {
   airshipCount?: number;
   showBirds: boolean;
   birdCount: number;
-  showWolfCompanion: boolean;
   portalGlows: PortalGlowDef[];
   waterfalls: WaterfallStripDef[];
   campfireUV: [number, number];
@@ -59,7 +58,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     airshipCount: 1,
     showBirds: true,
     birdCount: 9,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.434, v: 0.145, rx: 0.085, ry: 0.036, color: '110, 218, 255', speed: 1.4, phase: 0, kind: 'ring' },
       { u: 0.434, v: 0.24, rx: 0.032, ry: 0.18, color: '126, 224, 255', speed: 1.1, phase: 0.4, kind: 'beam' },
@@ -86,7 +84,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: false,
     birdCount: 0,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.715, v: 0.56, rx: 0.08, ry: 0.18, color: '72, 224, 255', speed: 1.6, phase: 0, kind: 'radial' },
       { u: 0.505, v: 0.14, rx: 0.09, ry: 0.28, color: '255, 232, 164', speed: 0.85, phase: 0.8, kind: 'beam' },
@@ -110,7 +107,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: true,
     birdCount: 8,
-    showWolfCompanion: false,
     portalGlows: [
       { u: 0.456, v: 0.28, rx: 0.032, ry: 0.11, color: '110, 244, 255', speed: 1.5, phase: 0.2, kind: 'radial' },
       { u: 0.562, v: 0.42, rx: 0.032, ry: 0.10, color: '110, 244, 255', speed: 1.7, phase: 1.4, kind: 'radial' },
@@ -139,7 +135,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     airshipCount: 2,
     showBirds: true,
     birdCount: 8,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.50, v: 0.24, rx: 0.11, ry: 0.08, color: '255, 214, 128', speed: 1.2, phase: 0.2, kind: 'radial' },
       { u: 0.34, v: 0.42, rx: 0.06, ry: 0.07, color: '132, 234, 245', speed: 0.95, phase: 1.0, kind: 'radial' },
@@ -165,7 +160,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: true,
     birdCount: 7,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.58, v: 0.32, rx: 0.08, ry: 0.12, color: '112, 255, 206', speed: 1.35, phase: 0, kind: 'radial' },
       { u: 0.34, v: 0.72, rx: 0.12, ry: 0.06, color: '255, 224, 152', speed: 1.0, phase: 1.4, kind: 'radial' },
@@ -190,7 +184,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: true,
     birdCount: 9,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.185, v: 0.62, rx: 0.075, ry: 0.17, color: '82, 255, 162', speed: 1.3, phase: 0.3, kind: 'radial' },
       { u: 0.70, v: 0.36, rx: 0.08, ry: 0.08, color: '255, 212, 126', speed: 0.95, phase: 1.8, kind: 'radial' },
@@ -217,7 +210,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: true,
     birdCount: 8,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.256, v: 0.86, rx: 0.036, ry: 0.048, color: '255, 188, 72', speed: 2.5, phase: 0, kind: 'radial' },
       { u: 0.78, v: 0.30, rx: 0.08, ry: 0.06, color: '255, 224, 134', speed: 0.9, phase: 1.1, kind: 'radial' },
@@ -240,7 +232,6 @@ export const REALM_ART: Record<RealmLayer, RealmArtConfig> = {
     showAirship: false,
     showBirds: true,
     birdCount: 5,
-    showWolfCompanion: true,
     portalGlows: [
       { u: 0.295, v: 0.56, rx: 0.12, ry: 0.24, color: '92, 232, 255', speed: 1.35, phase: 0, kind: 'radial' },
       { u: 0.64, v: 0.30, rx: 0.08, ry: 0.06, color: '170, 238, 255', speed: 0.8, phase: 1.2, kind: 'radial' },

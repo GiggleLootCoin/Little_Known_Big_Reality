@@ -3,17 +3,15 @@ import rangerManUrl from '../assets/images/hero_ranger_man_1798741396988.jpg';
 import mysticWomanUrl from '../assets/images/hero_mystic_woman_1798741397762.jpg';
 import sageElderUrl from '../assets/images/hero_sage_elder_1798741398014.jpg';
 import regalEmissaryUrl from '../assets/images/npc_regal_emissary_1798741400235.jpg';
-import timberWolfUrl from '../assets/images/companion_timber_wolf_1798741398541.jpg';
 import type { CharacterAppearance } from './characterTypes';
-import type { CharacterDef, TimeTravelGuestDef } from './data';
+import type { CharacterDef, CharacterVisualStyle, TimeTravelGuestDef } from './data';
 
 export type SpriteKey =
   | 'explorer_woman'
   | 'ranger_man'
   | 'mystic_woman'
   | 'sage_elder'
-  | 'regal_emissary'
-  | 'timber_wolf';
+  | 'regal_emissary';
 
 export interface ProcessedSprite {
   key: SpriteKey;
@@ -24,26 +22,41 @@ export interface ProcessedSprite {
   portraitDataUrl: string;
 }
 
+export interface BespokeStyleSpec {
+  cacheKey: string;
+  baseKey: SpriteKey;
+  robeRgb: [number, number, number];
+  mantleRgb: [number, number, number];
+  skinRgb: [number, number, number];
+  hairRgb: [number, number, number];
+  accentHex: string;
+  removeWizardHat?: boolean;
+  removeCrown?: boolean;
+  monkShaved?: boolean;
+  flipPose?: boolean;
+  heightScale: number;
+  widthScale: number;
+  hasCoatOrSkirt: boolean;
+}
+
 const RAW_URLS: Record<SpriteKey, string> = {
   explorer_woman: explorerWomanUrl,
   ranger_man: rangerManUrl,
   mystic_woman: mysticWomanUrl,
   sage_elder: sageElderUrl,
   regal_emissary: regalEmissaryUrl,
-  timber_wolf: timberWolfUrl,
 };
 
-// Close-up head/shoulders portrait framing per sprite (relative to trimmed cutout)
 const PORTRAIT_FOCUS: Record<SpriteKey, { cx: number; cy: number; size: number }> = {
   explorer_woman: { cx: 0.54, cy: 0.145, size: 0.34 },
   ranger_man: { cx: 0.50, cy: 0.135, size: 0.33 },
   mystic_woman: { cx: 0.52, cy: 0.145, size: 0.33 },
   sage_elder: { cx: 0.52, cy: 0.155, size: 0.36 },
   regal_emissary: { cx: 0.52, cy: 0.14, size: 0.33 },
-  timber_wolf: { cx: 0.78, cy: 0.25, size: 0.38 },
 };
 
 const processedCache: Partial<Record<SpriteKey, ProcessedSprite>> = {};
+const variantCache = new Map<string, ProcessedSprite>();
 const listeners = new Set<() => void>();
 let preloadStarted = false;
 
@@ -52,19 +65,49 @@ export function onSpritesReady(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
+function intToRgb(n: number): [number, number, number] {
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const c = (hex || '#e8cf9b').replace('#', '');
+  const full = c.length === 3 ? c.split('').map((x) => x + x).join('') : c.padEnd(6, '8');
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return [200, 170, 130];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+function recolorPreservingLum(
+  r: number,
+  g: number,
+  b: number,
+  targetRgb: [number, number, number],
+  strength: number
+): [number, number, number] {
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const tLum = Math.max(0.18, (0.299 * targetRgb[0] + 0.587 * targetRgb[1] + 0.114 * targetRgb[2]) / 255);
+  const shade = lum / Math.max(0.32, tLum * 0.85 + 0.25);
+  const tr = clampByte(targetRgb[0] * Math.min(1.65, shade));
+  const tg = clampByte(targetRgb[1] * Math.min(1.65, shade));
+  const tb = clampByte(targetRgb[2] * Math.min(1.65, shade));
+  return [
+    clampByte(r + (tr - r) * strength),
+    clampByte(g + (tg - g) * strength),
+    clampByte(b + (tb - b) * strength),
+  ];
+}
+
 /**
- * Clean, studio-grade chroma-key cutout processor using:
- * 1) Corner-sampled dynamic background color measurement
- * 2) Per-pixel green-excess distance matte for both pure #00FF00 and softer studio greenscreens
- * 3) Edge-connected perimeter flood-fill so interior clothing/eyes remain 100% intact
- * 4) Soft feathered alpha edge + green-spill neutralization so hair strands & fur blend seamlessly
- * 5) Automatic alpha bounding-box trim so every foot/paw sits accurately on the ground line
+ * Clean studio-grade chroma-key cutout processor with flood-fill + green-spill removal.
  */
 function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSprite {
   const srcW = img.naturalWidth || 768;
   const srcH = img.naturalHeight || 1024;
-  // Cap working canvas cleanly for crisp rendering + instant processing on mobile
-  const maxDim = 920;
+  const maxDim = 900;
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
@@ -81,7 +124,6 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
   const imgData = ctx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
-  // Sample average studio green from top-left, top-right, bottom-left, bottom-right corners
   const corners = [
     [4, 4],
     [w - 5, 4],
@@ -101,28 +143,15 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
   bg /= corners.length;
   bb /= corners.length;
 
-  const isWolf = key === 'timber_wolf';
-  // How strongly a pixel behaves like the green studio background
   const bgScore = (r: number, g: number, b: number): number => {
     const maxRB = Math.max(r, b);
-    const gExcess = g - maxRB; // High on greenscreen, near 0 or negative on skin/brown/red/gray/white
-    const dr = r - br;
-    const dg = g - bg;
-    const db = b - bb;
-    const dist = Math.hypot(dr, dg, db);
-    // Normalize into 0..1 where 1 = unmistakable background
-    if (isWolf) {
-      // Wolf image has natural greenscreen + soft green-tinted floor shadow beneath paws
-      const excessCut = gExcess > 24 ? (gExcess - 24) / 38 : 0;
-      const distCut = dist < 118 && g > r + 14 && g > b + 14 ? (118 - dist) / 68 : 0;
-      return Math.max(0, Math.min(1, Math.max(excessCut, distCut)));
-    }
-    const excessCut = gExcess > 36 ? (gExcess - 36) / 55 : 0;
-    const distCut = dist < 135 && g > r + 24 && g > b + 24 ? (135 - dist) / 72 : 0;
+    const gExcess = g - maxRB;
+    const dist = Math.hypot(r - br, g - bg, b - bb);
+    const excessCut = gExcess > 34 ? (gExcess - 34) / 52 : 0;
+    const distCut = dist < 138 && g > r + 22 && g > b + 22 ? (138 - dist) / 72 : 0;
     return Math.max(0, Math.min(1, Math.max(excessCut, distCut)));
   };
 
-  // BFS flood-fill from image borders to identify true exterior background pixels
   const total = w * h;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
@@ -138,9 +167,8 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
     const g = data[idx + 1];
     const b = data[idx + 2];
     const maxRB = Math.max(r, b);
-    // Allow generous green-dominant connectivity so gaps between legs/hair/tail clear cleanly
-    const isGreenish = g - maxRB > (isWolf ? 14 : 22) && g > (isWolf ? 64 : 78);
-    if (isGreenish || bgScore(r, g, b) > 0.25) {
+    const isGreenish = g - maxRB > 20 && g > 74;
+    if (isGreenish || bgScore(r, g, b) > 0.24) {
       visited[p] = 1;
       queue[tail++] = p;
     }
@@ -165,7 +193,6 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
     tryPush(px, py - 1);
   }
 
-  // Also clear small enclosed green islands between arms/belts/legs/hair strands
   for (let p = 0; p < total; p++) {
     const idx = p * 4;
     const r = data[idx];
@@ -174,21 +201,18 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
     const s = bgScore(r, g, b);
 
     if (visited[p]) {
-      const alpha = s >= 0.85 ? 0 : Math.round((1 - s) * 255);
+      const alpha = s >= 0.82 ? 0 : Math.round((1 - s) * 255);
       data[idx + 3] = alpha;
-    } else if (s > 0.72 && g - Math.max(r, b) > (isWolf ? 34 : 58)) {
-      // Interior trapped greenscreen gap (e.g. between arm and waist or hair curls)
+    } else if (s > 0.7 && g - Math.max(r, b) > 54) {
       data[idx + 3] = 0;
     }
 
-    // Green spill neutralization on semi-transparent hair/fur edges and outer fringe
-    if (data[idx + 3] > 0 && g > Math.max(r, b) + 6) {
+    if (data[idx + 3] > 0 && g > Math.max(r, b) + 5) {
       const maxRB = Math.max(r, b);
       const excess = g - maxRB;
-      const kill = data[idx + 3] < 245 ? 0.92 : excess > (isWolf ? 18 : 30) ? 0.78 : 0.45;
+      const kill = data[idx + 3] < 245 ? 0.94 : excess > 28 ? 0.8 : 0.48;
       data[idx + 1] = Math.round(g - excess * kill);
       if (data[idx + 3] < 210) {
-        // Subtle warm neutralization so fringe hair never turns lime
         data[idx] = Math.min(255, Math.round(r + excess * 0.08));
       }
     }
@@ -196,7 +220,6 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
 
   ctx.putImageData(imgData, 0, 0);
 
-  // Measure tight non-transparent bounding box for exact ground-anchor alignment
   let minX = w;
   let minY = h;
   let maxX = 0;
@@ -230,7 +253,6 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
     tctx.drawImage(work, tx, ty, tw, th, 0, 0, tw, th);
   }
 
-  // Generate crisp close-up portrait badge data URL from head/shoulders area
   const pf = PORTRAIT_FOCUS[key];
   const pCanvas = document.createElement('canvas');
   pCanvas.width = 128;
@@ -259,6 +281,193 @@ function processChromaSprite(key: SpriteKey, img: HTMLImageElement): ProcessedSp
     aspect: tw / th,
     portraitDataUrl,
   };
+}
+
+/**
+ * Generates an individually tailored photorealistic human sprite variant with luminance-preserving
+ * wardrobe, skin tone, natural hair, silhouette proportions, and mirrored stance variations—
+ * using 100% genuine studio human photographic detail with zero cartoon shapes.
+ */
+export function getBespokeVariantSprite(spec: BespokeStyleSpec): ProcessedSprite | null {
+  const existing = variantCache.get(spec.cacheKey);
+  if (existing) return existing;
+
+  const base = processedCache[spec.baseKey];
+  if (!base) return null;
+
+  const w = base.width;
+  const h = base.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return base;
+
+  ctx.drawImage(base.canvas, 0, 0);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  const baseKey = spec.baseKey;
+  const [skinR, skinG, skinB] = spec.skinRgb;
+  const skinShift =
+    skinR !== 0 &&
+    !(baseKey === 'sage_elder' && skinR > 210 && skinG > 170) &&
+    !(baseKey === 'explorer_woman' && skinR > 210 && skinG > 170);
+
+  for (let y = 0; y < h; y++) {
+    const ny = y / h;
+    for (let x = 0; x < w; x++) {
+      const nx = x / w;
+      const idx = (y * w + x) * 4;
+      const a = d[idx + 3];
+      if (a < 18) continue;
+
+      let r = d[idx];
+      let g = d[idx + 1];
+      let b = d[idx + 2];
+
+      if (baseKey === 'sage_elder' && spec.removeWizardHat) {
+        if (ny < 0.088 || (ny < 0.132 && (nx < 0.36 || nx > 0.69))) {
+          d[idx + 3] = 0;
+          continue;
+        }
+      }
+      if (baseKey === 'regal_emissary' && spec.removeCrown && ny < 0.055) {
+        d[idx + 3] = 0;
+        continue;
+      }
+
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = maxC - minC;
+      const isWarmSkin =
+        r > 95 &&
+        r > g + 10 &&
+        g > b + 5 &&
+        r - b < 98 &&
+        (ny < 0.24 || ny > 0.42);
+
+      // 1. Natural Skin Tone Calibration
+      if (skinShift && isWarmSkin && ((ny < 0.22 && nx > 0.36 && nx < 0.68) || (ny > 0.44 && ny < 0.62))) {
+        const [nr, ng, nb] = recolorPreservingLum(r, g, b, [skinR, skinG, skinB], 0.74);
+        r = nr;
+        g = ng;
+        b = nb;
+      }
+
+      // 2. Natural Hair & Beard Grading
+      if (ny < 0.34 && !isWarmSkin && sat < 48) {
+        if (baseKey === 'sage_elder' && r > 110 && ny > 0.08 && nx > 0.34 && nx < 0.68) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.hairRgb, 0.8);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (baseKey === 'mystic_woman' && ny < 0.34 && r > 112 && g > 78 && b < 118) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.hairRgb, 0.75);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (baseKey === 'explorer_woman' && ny < 0.29 && r > 62 && g > 40 && b < 78 && nx > 0.26 && nx < 0.64) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.hairRgb, 0.62);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      }
+
+      // 3. Luminance-Preserving Real-Cloth Wardrobe Color Calibration
+      if (baseKey === 'explorer_woman') {
+        if (ny > 0.16 && ny < 0.85 && r > 55 && r > g * 1.38 && r > b * 1.38) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.robeRgb, 0.88);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (ny > 0.42 && ny < 0.82 && !isWarmSkin && sat < 24 && r < 110) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.mantleRgb, 0.5);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      } else if (baseKey === 'mystic_woman') {
+        if (ny > 0.17 && ny < 0.84 && b > 55 && b > r * 1.28) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.robeRgb, 0.9);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (ny > 0.21 && ny < 0.54 && r > 155 && g > 145 && b > 125) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.mantleRgb, 0.58);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      } else if (baseKey === 'regal_emissary') {
+        if (ny > 0.16 && ny < 0.90 && r > 50 && r > g * 1.22 && sat > 18) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.robeRgb, 0.86);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (ny > 0.24 && ny < 0.86 && r > 130 && g > 120 && b > 105 && !isWarmSkin) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.mantleRgb, 0.65);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      } else if (baseKey === 'sage_elder') {
+        if (ny > 0.19 && ny < 0.86 && !isWarmSkin && b >= r - 8 && r < 145) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.robeRgb, 0.85);
+          r = nr;
+          g = ng;
+          b = nb;
+        } else if (ny > 0.24 && ny < 0.78 && !isWarmSkin && r > 70 && g > 55 && b < 85 && nx > 0.34 && nx < 0.66) {
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, spec.mantleRgb, 0.72);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      } else if (baseKey === 'ranger_man') {
+        if (ny > 0.16 && ny < 0.84 && !isWarmSkin && sat < 38) {
+          const isOuterCoat = ny < 0.64 && (nx < 0.38 || nx > 0.58 || r < 72);
+          const target = isOuterCoat ? spec.robeRgb : spec.mantleRgb;
+          const [nr, ng, nb] = recolorPreservingLum(r, g, b, target, isOuterCoat ? 0.82 : 0.64);
+          r = nr;
+          g = ng;
+          b = nb;
+        }
+      }
+
+      d[idx] = r;
+      d[idx + 1] = g;
+      d[idx + 2] = b;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Horizontal pose mirroring so characters in the same realm stand with varied silhouettes
+  let finalCanvas = canvas;
+  if (spec.flipPose) {
+    const flipped = document.createElement('canvas');
+    flipped.width = w;
+    flipped.height = h;
+    const fctx = flipped.getContext('2d');
+    if (fctx) {
+      fctx.translate(w, 0);
+      fctx.scale(-1, 1);
+      fctx.drawImage(canvas, 0, 0);
+      finalCanvas = flipped;
+    }
+  }
+
+  const variant: ProcessedSprite = {
+    key: baseKey,
+    canvas: finalCanvas,
+    width: w,
+    height: h,
+    aspect: w / h,
+    portraitDataUrl: base.portraitDataUrl,
+  };
+  variantCache.set(spec.cacheKey, variant);
+  return variant;
 }
 
 export function preloadCharacterSprites(onProgress?: (loaded: number, total: number) => void): void {
@@ -320,6 +529,40 @@ export function resolvePlayerSpriteKey(appearance?: Partial<CharacterAppearance>
   }
 }
 
+export function buildPlayerBespokeSpec(appearance: CharacterAppearance, profileId?: string): BespokeStyleSpec {
+  const baseKey = resolvePlayerSpriteKey(appearance, profileId);
+  const primary = hexToRgb(appearance.primaryColor);
+  const secondary = hexToRgb(appearance.secondaryColor);
+  const skin = hexToRgb(appearance.skinTone);
+  const hair = hexToRgb(appearance.hairColor);
+  const hasCoat = baseKey === 'sage_elder' || baseKey === 'regal_emissary';
+  const cacheKey = [
+    'player',
+    baseKey,
+    appearance.primaryColor,
+    appearance.secondaryColor,
+    appearance.skinTone,
+    appearance.hairColor,
+    appearance.hatStyle,
+  ].join('|');
+
+  return {
+    cacheKey,
+    baseKey,
+    robeRgb: primary,
+    mantleRgb: secondary,
+    skinRgb: skin,
+    hairRgb: hair,
+    accentHex: appearance.accentColor,
+    removeWizardHat: baseKey === 'sage_elder' && appearance.hatStyle === 'none',
+    removeCrown: baseKey === 'regal_emissary' && appearance.hatStyle === 'none',
+    flipPose: false,
+    heightScale: appearance.height || 1,
+    widthScale: appearance.shoulderWidth || 1,
+    hasCoatOrSkirt: hasCoat,
+  };
+}
+
 export function resolveNpcSpriteKey(def: CharacterDef): SpriteKey {
   const id = def.id;
   if (
@@ -336,15 +579,15 @@ export function resolveNpcSpriteKey(def: CharacterDef): SpriteKey {
     id === 'elena-vance' ||
     id === 'mara-voss' ||
     id === 'aurelia-unaging' ||
-    id === 'lyra-astral'
+    id === 'lyra-astral' ||
+    id === 'grandmother-water'
   ) {
     return 'mystic_woman';
   }
   if (
     id === 'cleopatra' ||
     id === 'enheduanna' ||
-    id === 'mother-teresa' ||
-    id === 'grandmother-water'
+    id === 'mother-teresa'
   ) {
     return 'regal_emissary';
   }
@@ -356,9 +599,7 @@ export function resolveNpcSpriteKey(def: CharacterDef): SpriteKey {
     id === 'buddha' ||
     id === 'bodhidharma' ||
     id === 'hui-neng' ||
-    id === 'nelson-mandela' ||
     id === 'elder-korai' ||
-    id === 'chief-sitting-bear' ||
     id === 'nabu-sumer' ||
     id === 'imhotep' ||
     id === 'adapa-sumer' ||
@@ -367,6 +608,41 @@ export function resolveNpcSpriteKey(def: CharacterDef): SpriteKey {
     return 'sage_elder';
   }
   return 'ranger_man';
+}
+
+export function buildNpcBespokeSpec(def: CharacterDef): BespokeStyleSpec {
+  const baseKey = resolveNpcSpriteKey(def);
+  const style: CharacterVisualStyle = def.visualStyle;
+  const keepWizardHat = style === 'wizard' || def.id === 'alder-wizard' || def.id === 'enoch-scribe';
+  const keepCrown =
+    style === 'egyptianQueen' || style === 'unaging' || def.id === 'cleopatra' || def.id === 'aurelia-unaging';
+
+  const seed = def.id.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 0);
+  const heightScale =
+    def.id === 'mother-teresa'
+      ? 0.91
+      : def.id === 'chief-sitting-bear' || def.id === 'bodhidharma'
+        ? 1.08
+        : 0.94 + ((seed % 14) / 100);
+  const widthScale = 0.93 + (((seed >> 2) % 13) / 100);
+  const flipPose = seed % 2 === 1;
+
+  return {
+    cacheKey: `npc|${def.id}`,
+    baseKey,
+    robeRgb: intToRgb(def.robeColor),
+    mantleRgb: intToRgb(def.mantleColor),
+    skinRgb: intToRgb(def.skinColor),
+    hairRgb: intToRgb(def.hairColor ?? 0x3b2c20),
+    accentHex: def.accentHex,
+    removeWizardHat: baseKey === 'sage_elder' && !keepWizardHat,
+    removeCrown: baseKey === 'regal_emissary' && !keepCrown,
+    monkShaved: style === 'shaolinMonk' || style === 'monk',
+    flipPose,
+    heightScale,
+    widthScale,
+    hasCoatOrSkirt: baseKey === 'sage_elder' || baseKey === 'regal_emissary',
+  };
 }
 
 export function resolveGuestSpriteKey(guest: TimeTravelGuestDef): SpriteKey {
@@ -380,10 +656,27 @@ export function resolveGuestSpriteKey(guest: TimeTravelGuestDef): SpriteKey {
   return 'ranger_man';
 }
 
-/**
- * Generates a subtle, natural cinematic grading filter per character so crowds
- * display rich believable variety without unnatural neon tint shifts.
- */
+export function buildGuestBespokeSpec(guest: TimeTravelGuestDef): BespokeStyleSpec {
+  const baseKey = resolveGuestSpriteKey(guest);
+  const robeRgb = hexToRgb(guest.robeColorHex || guest.accentHex);
+  const mantleRgb = hexToRgb(guest.accentHex);
+  return {
+    cacheKey: `guest|${guest.id}|${guest.name}`,
+    baseKey,
+    robeRgb,
+    mantleRgb,
+    skinRgb: [224, 184, 152],
+    hairRgb: [72, 54, 42],
+    accentHex: guest.accentHex,
+    removeWizardHat: baseKey === 'sage_elder' && !/merlin|wizard/i.test(guest.name),
+    removeCrown: baseKey === 'regal_emissary' && !/cleopatra|queen|empress|nefertiti/i.test(guest.name),
+    flipPose: guest.name.length % 2 === 1,
+    heightScale: 1.01,
+    widthScale: 1.0,
+    hasCoatOrSkirt: baseKey === 'sage_elder' || baseKey === 'regal_emissary',
+  };
+}
+
 export function getNaturalCharacterFilter(idSeed: string): string {
   let h = 0;
   for (let i = 0; i < idSeed.length; i++) {
@@ -392,11 +685,11 @@ export function getNaturalCharacterFilter(idSeed: string): string {
   const idx = Math.abs(h) % 6;
   const presets = [
     '',
-    'brightness(0.96) saturate(0.92) contrast(1.04)',
-    'brightness(1.03) saturate(1.08) contrast(1.03)',
-    'sepia(0.14) saturate(1.02) brightness(0.97)',
-    'hue-rotate(-8deg) saturate(0.94) brightness(0.98)',
-    'hue-rotate(10deg) saturate(0.9) brightness(0.99)',
+    'brightness(0.97) contrast(1.03)',
+    'brightness(1.03) saturate(1.04) contrast(1.02)',
+    'brightness(0.98) contrast(1.04)',
+    'brightness(1.01) saturate(0.96)',
+    'brightness(0.99) contrast(1.02)',
   ];
   return presets[idx];
 }
