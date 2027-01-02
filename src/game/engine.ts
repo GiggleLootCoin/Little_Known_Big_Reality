@@ -230,7 +230,7 @@ export class SanctuaryEngine {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   // Game state
-  private mode: 'title' | 'playing' = 'title';
+  private mode: 'title' | 'playing' = 'playing';
   private realm: RealmLayer = 'surface';
   private cameraMode: 'first-person' | 'cinematic' | 'overview' = 'cinematic';
   private quality: GraphicsQuality = 'high';
@@ -351,6 +351,7 @@ export class SanctuaryEngine {
     this.handleResize();
     this.rebuildPlayerRig();
     this.rebuildRealmLayout(this.realm);
+    this.resetPlayerToSpawn(this.realm);
     this.unsubSprites = onSpritesReady(() => {
       if (this.disposed) return;
       if (this.playerRig) syncPhotorealRigSprite(this.playerRig);
